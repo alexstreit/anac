@@ -25,3 +25,7 @@
 .att .actions .btn { padding: 0.25rem 0.9rem; }
 .att-setup .num-input { width: 5.5rem; }
 .att-note { color: var(--dim); margin: 0.3rem 0 0; max-width: 72ch; }
+/* Tables inside the two columns scroll sideways instead of being clipped. */
+.att-cols > * { min-width: 0; overflow-x: auto; }
+.att-cols { grid-template-columns: minmax(0, 1fr); }
+@media (min-width: 100rem) { .att-cols { grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); } }

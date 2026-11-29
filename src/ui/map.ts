@@ -89,7 +89,19 @@ export class GalaxyMap {
     this.canvas.tabIndex = 0;
     this.canvas.setAttribute('aria-label', 'Galaxy map. Arrow keys move the cursor, Enter selects.');
     this.ctx = this.canvas.getContext('2d')!;
-    this.ro = new ResizeObserver(() => this.requestDraw());
+    // Keep the same sector in the middle when the pane changes size.
+    let lastW = 0;
+    let lastH = 0;
+    this.ro = new ResizeObserver(() => {
+      const r = this.canvas.getBoundingClientRect();
+      if (lastW && lastH) {
+        this.originX -= (r.width - lastW) / 2;
+        this.originY -= (r.height - lastH) / 2;
+      }
+      lastW = r.width;
+      lastH = r.height;
+      this.requestDraw();
+    });
     this.ro.observe(this.canvas);
     this.bind();
     this.measure();
@@ -492,7 +504,7 @@ export class GalaxyMap {
     }
     ctx.textAlign = 'right';
     for (let y = y0; y <= y1; y++) {
-      if ((y - cap.y) % GridSep === 0) ctx.fillText(String(y - cap.y), cw * 3.2, y * rowH - this.originY + rowH / 2);
+      if ((y - cap.y) % GridSep === 0) ctx.fillText(String(cap.y - y), cw * 3.2, y * rowH - this.originY + rowH / 2);
     }
     ctx.textAlign = 'center';
 
