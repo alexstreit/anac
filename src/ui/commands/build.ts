@@ -163,7 +163,7 @@ export async function constrStatusCommand(ui: UIContext): Promise<void> {
   );
   tbl.appendChild(
     h('tr', null,
-      groups.map((g) =>
+      groups.flatMap((g) =>
         ConsMaterials.map((t, i) =>
           h('th', { scope: 'col', class: 'num' + (i === 0 ? ' gstart' : ''), 'aria-label': g + ': ' + ThingNames[t] }, MaterialAbbr[t]))),
     ),
