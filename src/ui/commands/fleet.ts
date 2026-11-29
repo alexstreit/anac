@@ -269,6 +269,17 @@ async function inputNewDistribution(
     writeError(getChange(point, lesserInt(trunc(total / 2), 9999) - amountInFlt) ?? '');
   };
 
+  /** The amounts of the row whose field has the focus, as they were before the player began typing. */
+  let snap: { point: ResourceTypes; inFlt: number; onGrn: number; trans: number } | null = null;
+  const takeSnap = (point: ResourceTypes): void => {
+    snap = {
+      point,
+      inFlt: getCurrentValue(point, fltSh, fltCr),
+      onGrn: getCurrentValue(point, grnSh, grnCr),
+      trans: resTrans[point],
+    };
+  };
+
   /**
    * Apply what is typed in a row's field. A plain number is the new amount in the fleet; "+n" / "-n"
    * is the original's relative transfer and is only applied when `commit` (Enter, leaving the
@@ -277,6 +288,13 @@ async function inputNewDistribution(
   const applyTyped = (point: ResourceTypes, commit: boolean): boolean => {
     const inp = inputs.get(point)!;
     const text = inp.value.trim();
+    // Typing is one transfer from the amounts the row had when the field was entered, however
+    // many keystrokes it takes: go back to them first.
+    if (snap !== null && snap.point === point) {
+      setCurrentValue(point, fltSh, fltCr, snap.inFlt);
+      setCurrentValue(point, grnSh, grnCr, snap.onGrn);
+      resTrans[point] = snap.trans;
+    }
     const amountInFlt = getCurrentValue(point, fltSh, fltCr);
     let error: string | null = null;
     if (text === '') {
@@ -299,6 +317,7 @@ async function inputNewDistribution(
       updateDisplay(inp);
       return false;
     }
+    if (commit) takeSnap(point);
     updateDisplay(commit ? undefined : inp);
     return true;
   };
@@ -324,18 +343,21 @@ async function inputNewDistribution(
       type: 'text', inputMode: 'numeric', class: 'num-input', maxLength: 6, autocomplete: 'off',
       'aria-label': capitalise(name) + ' in the fleet',
       title: 'Amount in the fleet; +n / -n transfers n from / to the ground. Up: all, Down: none.',
-      oninput: () => applyTyped(thgI, false),
+      onfocus: () => takeSnap(thgI),
+      oninput: () => { applyTyped(thgI, false); },
       onchange: () => { applyTyped(thgI, true); },
-      onblur: () => updateDisplay(),
+      onblur: () => { snap = null; updateDisplay(); },
       onkeydown: (ev: KeyboardEvent) => {
         if (ev.key === 'ArrowUp') {
           ev.preventDefault();
           fillFleet(thgI);
+          takeSnap(thgI);
           updateDisplay();
           inp.select();
         } else if (ev.key === 'ArrowDown') {
           ev.preventDefault();
           emptyFleet(thgI);
+          takeSnap(thgI);
           updateDisplay();
           inp.select();
         } else if (ev.key === 'Enter' && pending(thgI)) {
@@ -353,7 +375,7 @@ async function inputNewDistribution(
     const mk = (label: string, title: string, act: () => void): HTMLButtonElement =>
       h('button', {
         type: 'button', class: 'mini', title, 'aria-label': title,
-        onclick: () => { act(); updateDisplay(); },
+        onclick: () => { act(); snap = null; updateDisplay(); },
       }, label);
     const btns = [
       mk('none', 'Unload ' + name + ' from the fleet', () => emptyFleet(thgI)),
