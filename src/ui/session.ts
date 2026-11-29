@@ -32,7 +32,7 @@ export const ATTRIBUTION =
   'Based in part on Anacreon: Reconstruction 4021, copyright (c) 1988-2003 George Moromisato. All rights reserved.';
 
 const SCENARIOS = [
-  'INTRO', 'IMPERIUM', 'TRINITY', 'AFTERMAT', 'ARRONAX', 'EASTWEST', 'FENCES', 'JAKARTA', 'PERIPHER', 'PRINCES',
+  'INTRO', 'IMPERIUM', 'TRINITY', 'AFTERMAT', 'ARRONAX', 'EASTWEST', 'FENCES', 'JAKARTA', 'PERIPHER',
   'GAUNTLET', 'AWAKEN', 'Nebula',
 ];
 

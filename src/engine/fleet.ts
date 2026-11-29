@@ -128,6 +128,10 @@ export function moveFleet(fltID: IDNumber, newCoord: XYCoord): void {
  * Must be followed by destroyFleet(flt1) to completely abort the fleet.
  */
 export function abortFleet(flt1: IDNumber, groundID: IDNumber, report: boolean): void {
+  // PORT-GUARD: a fleet deployed with no ships is destroyed by changeCompositionOfFleet
+  // before the caller (e.g. the AI recalling it) aborts it. The Pascal then read through a
+  // nil pointer; here there is simply nothing to abort.
+  if (!G.universe.fleet[flt1.index]) return;
   const fuelLeft = getFleetFuel(flt1);
   const f = fleetRec(flt1.index);
   const sh2: ShipArray = f.ships.slice();

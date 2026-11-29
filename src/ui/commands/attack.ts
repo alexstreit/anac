@@ -14,7 +14,7 @@ import './attack.css';
 import { G } from '../../engine/state';
 import {
   AttackTypes, CargoArray, IDNumber, ShellPos, ShipArray,
-  Base, CapTyp, Con, DpSpc, Empire1, Empire8, EmptyQuadrant, Flt, Gate, Grnd, HiOrb, Indep,
+  Base, CapTyp, Con, DpSpc, Empire1, Empire8, EmptyQuadrant, Flt, Gate, Grnd, Indep,
   LAM, MaxNoOfFleets, NoRes, Orbit, Pln, SbOrb,
   def, fgt, GDM, hkr, id, ion, jtn, men, nnj, trn,
 } from '../../engine/types';
@@ -802,7 +802,6 @@ async function cleanUp(
 
   restoreCombatant(fltID, casualties);
   restoreCombatant(target, killed);
-  ui.refresh();
 
   switch (result) {
     case AttDestroyedART:

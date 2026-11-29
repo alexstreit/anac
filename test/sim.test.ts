@@ -12,7 +12,7 @@ import { readScenarioHeader, startNewGame } from '../src/engine/newgame';
 import { resetEmpiresToMove } from '../src/engine/environ';
 import { setUpTurn, updateTurn, noMorePlayers } from '../src/engine/turn';
 import { empireActive, empirePlayer } from '../src/engine/primintr';
-import { Empire1, Indep, MaxNoOfFleets, MaxResources } from '../src/engine/types';
+import { Empire1, Indep, MaxNoOfFleets } from '../src/engine/types';
 
 const dir = join(__dirname, '..', 'public', 'scenarios');
 const files = readdirSync(dir).filter((f) => /\.scn$/i.test(f)).sort();
@@ -35,7 +35,7 @@ function start(file: string, seed: number): boolean {
 function checkState(): void {
   for (let i = 1; i <= G.noOfPlanets; i++) {
     const p = G.universe.planet[i];
-    expect(Number.isFinite(p.pop) && p.pop >= 0 && p.pop <= MaxResources, `planet ${i} pop ${p.pop}`).toBe(true);
+    expect(Number.isFinite(p.pop) && p.pop >= 0 && p.pop <= 65535, `planet ${i} pop ${p.pop}`).toBe(true);
     expect(p.eff >= 0 && p.eff <= 100, `planet ${i} eff ${p.eff}`).toBe(true);
     expect(p.emp >= Empire1 && p.emp <= Indep).toBe(true);
     for (const arr of [p.ships, p.cargo, p.defns, p.indus]) {
