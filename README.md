@@ -40,3 +40,13 @@ Rules, formulas and computer opponents are those of v2.0. The interface is new:
 - Forms instead of field-by-field prompts (fleet deployment, transfers, defenses, …).
 - Automatic save every turn, named saves in the browser, export/import of save files.
 - No per-turn time limit.
+
+## Status and known gaps
+
+- All engine units are translated; `npm test` loads every shipped scenario and runs 40 years
+  of computer-driven play on each.
+- `PRINCES.SCN` is not offered in the scenario list: the file has a syntax error that the
+  original loader rejects as well.
+- The translation has not yet been checked formula-by-formula against the original program's
+  output. Original bugs are kept and marked `PASCAL-BUG` in the source; places where the port
+  had to guard against a crash are marked `PORT-GUARD`.
