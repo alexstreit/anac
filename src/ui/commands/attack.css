@@ -1,0 +1,27 @@
+/* Battle dialog (ATTCOMM.PAS). */
+.att { display: flex; flex-direction: column; gap: 0.6rem; min-width: 0; }
+.att h4 { margin: 0 0 0.2rem; color: var(--accent); font-size: 1em; font-weight: normal; }
+.att-scroll { overflow-x: auto; max-width: 100%; }
+.att-shells { display: grid; grid-template-columns: repeat(5, minmax(9.5rem, 1fr)) auto; gap: 0.3rem; min-width: 56rem; }
+.att-shell { border: 1px solid var(--line); background: var(--black); padding: 0.3rem 0.4rem; min-height: 7rem; }
+.att-shell h5 { margin: 0 0 0.2rem; color: var(--white); font-size: 1em; display: flex; justify-content: space-between; gap: 0.5rem; }
+.att-shell h5 span { color: var(--dim); font-weight: normal; }
+.att-shell .att-range { color: var(--dim); font-size: 0.85em; margin: 0 0 0.25rem; }
+.att-shell ul { list-style: none; margin: 0 0 0.3rem; padding: 0; }
+.att-shell li { white-space: nowrap; }
+.att-side { color: var(--dim); font-size: 0.85em; }
+.att-target { border: 1px solid var(--line); padding: 0.3rem 0.5rem; display: flex; align-items: center; color: var(--white); max-width: 10rem; text-align: center; }
+.att-cols { display: grid; grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); gap: 0.6rem; }
+@media (max-width: 60rem) { .att-cols { grid-template-columns: minmax(0, 1fr); } }
+.att table.grid td, .att table.grid th { white-space: nowrap; }
+.att table.grid td.num, .att table.grid th.num { text-align: right; }
+.att tr.att-dead td { color: var(--dgray); text-decoration: line-through; }
+.att tr.att-dead td:last-child { text-decoration: none; color: var(--lred); }
+.att-log { border: 1px solid var(--line); background: var(--black); padding: 0.3rem 0.5rem; height: 9rem; overflow-y: auto; }
+.att-log p { margin: 0; color: var(--white); }
+.att-log p.att-round { color: var(--dim); margin-top: 0.2rem; }
+.att-log p.att-big { color: var(--yellow); font-weight: bold; }
+.att .actions { justify-content: flex-end; margin: 0; }
+.att .actions .btn { padding: 0.25rem 0.9rem; }
+.att-setup .num-input { width: 5.5rem; }
+.att-note { color: var(--dim); margin: 0.3rem 0 0; max-width: 72ch; }
