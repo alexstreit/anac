@@ -1,0 +1,17 @@
+/* Fleet command dialogs (src/ui/commands/fleet.ts). */
+.dist-scroll { overflow-x: auto; max-width: 100%; }
+.dist-scroll table.grid { width: auto; min-width: 100%; }
+.dist-table th[scope='row'] { color: inherit; border-bottom: none; position: static; font-weight: normal; }
+.dist-table th.section { color: var(--white); text-align: left; padding-top: 0.4rem; position: static; }
+.dist-table tr.inert th[scope='row'], .dist-table tr.inert td { color: var(--dim); }
+.dist-table input.num-input { width: 5.5rem; }
+.dist-table input.num-input[aria-invalid='true'] { border-color: var(--lred); }
+.dist-table .abbr { color: var(--dim); margin-left: 0.5rem; }
+.dist-table .quick { display: inline-flex; gap: 0.2rem; }
+.dist-foot { margin: 0.6rem 0 0; display: grid; grid-template-columns: auto 1fr; gap: 0.1rem 0.9rem; }
+.dist-foot dt { color: var(--dim); }
+.dist-foot dd { margin: 0; color: var(--lcyan); }
+.dist-foot dd.bad { color: var(--lred); }
+.dist-help { color: var(--dim); margin: 0.5rem 0 0; max-width: 78ch; }
+.orders-help { margin: 0 0 0.5rem; overflow-x: auto; }
+.refuel-row { display: flex; flex-wrap: wrap; gap: 0.5rem; align-items: center; margin-top: 0.4rem; }

@@ -1,0 +1,9 @@
+/* Construction / self-destruct / defense dialogs (src/ui/commands/build.ts). */
+.build-scroll { overflow-x: auto; max-width: 100%; }
+.build-scroll table.grid { width: auto; min-width: 100%; }
+.build-scroll table.grid th.group { text-align: center; border-left: 1px solid var(--line); }
+.build-scroll table.grid .gstart { border-left: 1px solid var(--line); }
+.build-note { margin: 0.5rem 0 0; max-width: 72ch; }
+.defense-grid input.num-input { width: 4rem; }
+.defense-grid th[scope='row'] { color: inherit; border-bottom: none; position: static; white-space: nowrap; }
+.defense-grid td.total { min-width: 7.5rem; }

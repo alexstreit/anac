@@ -1,0 +1,21 @@
+/* Message reader and LAM launch dialogs (src/ui/commands/design.ts). */
+.msg-reader { display: grid; grid-template-columns: minmax(12rem, 18rem) minmax(0, 1fr); gap: 0.75rem; }
+.msg-reader.single { grid-template-columns: minmax(0, 1fr); }
+.msg-list { list-style: none; margin: 0; padding: 0; max-height: 60vh; overflow: auto; border: 1px solid var(--line); }
+.msg-list button {
+  display: flex; justify-content: space-between; gap: 0.75rem; width: 100%; text-align: left;
+  background: none; border: none; border-bottom: 1px dotted var(--line); color: inherit; font: inherit;
+  padding: 0.2rem 0.5rem; cursor: pointer;
+}
+.msg-list button:hover, .msg-list button:focus { background: var(--panel-2); }
+.msg-list button[aria-current='true'] { background: var(--gray); color: var(--black); }
+.msg-list .msg-unread { font-weight: bold; }
+.msg-list .msg-flag { white-space: nowrap; }
+.msg-view { min-width: 0; }
+.msg-head { color: var(--white); margin-bottom: 0.4rem; }
+.msg-text { overflow: auto; max-height: 60vh; min-height: 8em; margin: 0; }
+.lam-count { display: flex; flex-wrap: wrap; gap: 0.5rem; align-items: center; margin-top: 0.5rem; }
+@media (max-width: 40rem) {
+  .msg-reader { grid-template-columns: minmax(0, 1fr); }
+  .msg-list { max-height: 25vh; }
+}

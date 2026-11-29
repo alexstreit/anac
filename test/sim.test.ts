@@ -1,0 +1,74 @@
+/**
+ * Headless smoke tests: load every shipped scenario and let the computer
+ * empires (and an idle human) play for many years. These do not check the
+ * rules; they check that the translated engine runs without throwing and that
+ * the game state stays sane and serialisable.
+ */
+import { readFileSync, readdirSync } from 'node:fs';
+import { join } from 'node:path';
+import { describe, expect, it } from 'vitest';
+import { G, setG, newGameState, serializeGame, deserializeGame } from '../src/engine/state';
+import { readScenarioHeader, startNewGame } from '../src/engine/newgame';
+import { resetEmpiresToMove } from '../src/engine/environ';
+import { setUpTurn, updateTurn, noMorePlayers } from '../src/engine/turn';
+import { empireActive, empirePlayer } from '../src/engine/primintr';
+import { Empire1, Indep, MaxNoOfFleets, MaxResources } from '../src/engine/types';
+
+const dir = join(__dirname, '..', 'public', 'scenarios');
+const files = readdirSync(dir).filter((f) => /\.scn$/i.test(f)).sort();
+
+function start(file: string, seed: number): boolean {
+  const text = readFileSync(join(dir, file), 'latin1');
+  const hd = readScenarioHeader(text);
+  expect(hd.valid).toBe(true);
+  setG(newGameState());
+  G.randSeed = seed;
+  const players = [];
+  for (let i = 0; i < hd.minPlayers; i++) players.push({ name: `Test${i + 1}`, isAnEmpress: false, password: '' });
+  const r = startNewGame(text, file.replace(/\.scn$/i, ''), { noOfPlayers: hd.minPlayers, players });
+  if (!r.ok) return false;
+  resetEmpiresToMove();
+  G.asyncTurns = false;
+  return true;
+}
+
+function checkState(): void {
+  for (let i = 1; i <= G.noOfPlanets; i++) {
+    const p = G.universe.planet[i];
+    expect(Number.isFinite(p.pop) && p.pop >= 0 && p.pop <= MaxResources, `planet ${i} pop ${p.pop}`).toBe(true);
+    expect(p.eff >= 0 && p.eff <= 100, `planet ${i} eff ${p.eff}`).toBe(true);
+    expect(p.emp >= Empire1 && p.emp <= Indep).toBe(true);
+    for (const arr of [p.ships, p.cargo, p.defns, p.indus]) {
+      for (const v of arr) expect(Number.isInteger(v) && v >= 0, `planet ${i} value ${v}`).toBe(true);
+    }
+  }
+  for (let i = 1; i <= MaxNoOfFleets; i++) {
+    const f = G.universe.fleet[i];
+    expect(G.setOfActiveFleets.has(i)).toBe(f !== null);
+    if (f) for (const v of [...f.ships, ...f.cargo]) expect(Number.isInteger(v) && v >= 0, `fleet ${i} value ${v}`).toBe(true);
+  }
+}
+
+describe('scenarios', () => {
+  for (const file of files) {
+    it(`${file}: loads and runs 40 years`, () => {
+      if (!start(file, 12345)) {
+        // PRINCES.SCN is known to be rejected by the original loader too.
+        expect(file.toUpperCase()).toBe('PRINCES.SCN');
+        return;
+      }
+      checkState();
+      const firstYear = G.year;
+      for (let turn = 0; turn < 400 && G.year < firstYear + 40; turn++) {
+        if (noMorePlayers()) break;
+        if (empireActive(G.player) && empirePlayer(G.player)) setUpTurn(G.player);
+        updateTurn();
+      }
+      checkState();
+      // A saved game must restore to an identical state.
+      const json = serializeGame();
+      setG(deserializeGame(json));
+      expect(serializeGame()).toBe(json);
+    }, 120_000);
+  }
+});
