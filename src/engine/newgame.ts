@@ -1,7 +1,7 @@
 /**
  * New games: the scenario (.SCN) interpreter.
  *
- * Translated from NEWGAME.PAS. API STUB: signatures are final, bodies are not yet translated.
+ * Translated from NEWGAME.PAS.
  * Based in part on Anacreon: Reconstruction 4021,
  * copyright (c) 1988-2003 George Moromisato. All rights reserved.
  *
@@ -575,8 +575,765 @@ export interface ScenarioResult {
  * VAR mapping: `empireName` input only; NewName output → RETURN VALUE.
  */
 export function getRandomEmpireName(empireName: EmpireNameArray): string {
-  void empireName;
-  throw new Error('not implemented: getRandomEmpireName');
+  let newName: string;
+  let ok: boolean;
+  do {
+    ok = true;
+
+    newName = RndEmpireName[rnd(1, NoOfRndNames)];
+    for (let emp: Empire = Empire1; emp <= Empire8; emp++) {
+      if (empireName[emp] === newName) ok = false;
+    }
+  } while (!ok);
+  return newName;
+}
+
+/** The local variables of LoadScenario that the command procedures share (VAR parameters in Pascal). */
+interface LoadState {
+  firstWorld: number;
+  firstBase: number;
+  nextEmpToCreate: number;
+  noOfPlayers: Empire;
+  empireName: EmpireNameArray;
+  password: EmpireNameArray;
+  sex: SexArray;
+  classTable: ClassArray;
+  techTable: TechArray;
+  zone: ZoneArray;
+  xyPoint: XYPointArray;
+  triRes: number;
+}
+
+/**
+ * Pascal: PROCEDURE GetRandomXY(VAR XY: XYCoord; x1,y1,x2,y2: Integer; CheckWorld: Boolean);
+ * XY (output) → return value.
+ */
+function getRandomXY(ctx: ScenaCtx, x1: number, y1: number, x2: number, y2: number, checkWorld: boolean): XYCoord {
+  let p: XYCoord;
+  let objectThere: IDNumber;
+  let count = 0;
+  do {
+    const x = rnd(x1, x2);
+    const y = rnd(y1, y2);
+    p = xy(x, y);
+    objectThere = getObject(p);
+    count++;
+  } while (!(
+    !checkWorld || count > 100
+    || (objectThere.objTyp === Void && enemyMine(p) === Indep && getNebula(p) !== DenseNebula)
+  ));
+
+  if (count > 100) {
+    scenaError(ctx, 'ERROR: No room for random world in zone.');
+    return Limbo;
+  }
+  return p;
+}
+
+/**
+ * Pascal: PROCEDURE GetRandomRange(Line: String16; VAR Low,High: Integer);
+ * 'n' → n..n; 'a..b' → a..b; anything else → 0..0.
+ */
+function getRandomRange(line: string): { low: number; high: number } {
+  line = line.slice(0, 16); // String16
+  let low = 0;
+  let high = 0;
+  const dashPos = pos('..', line);
+  if (dashPos === 0) {
+    const v = val(line);
+    if (v.error) low = 0;
+    else {
+      low = v.value;
+      high = low;
+    }
+  } else {
+    const v = val(copy(line, 1, dashPos - 1));
+    if (!v.error) {
+      low = v.value;
+      const w = val(copy(line, dashPos + 2, 10));
+      if (w.error) {
+        low = 0;
+        high = 0;
+      } else high = w.value;
+    } else low = 0;
+  }
+  return { low, high };
+}
+
+/** A zone number outside ZoneArray's bounds. PORT-GUARD: the original reads memory beyond the array. */
+function zoneOf(ctx: ScenaCtx, st: LoadState, z: number): ZoneRecord | null {
+  if (!Number.isInteger(z) || z < 1 || z > MaxNoOfZones) {
+    scenaError(ctx, 'ERROR: Illegal zone number "' + z + '"');
+    return null;
+  }
+  return st.zone[z];
+}
+
+/**
+ * Pascal: PROCEDURE GetNextXY(VAR SF: Text; VAR XYPoint: XYPointArray; VAR Zone: ZoneArray;
+ *                             CheckWorlds: Boolean; VAR RetXY: XYCoord);
+ *
+ * Reads a coordinate token: 'x,y' (absolute), 'Z:n' (random in zone n),
+ * 'R:a..b,c..d' (random in a rectangle) or 'NAME:dx,dy' (relative to a
+ * DEFINEXY point; dx and dy may be ranges).
+ * RetXY (output) → return value. PASCAL-BUG: on a bad token and on a token of
+ * none of the forms RetXY is left unassigned; the port returns Limbo.
+ */
+function getNextXY(ctx: ScenaCtx, st: LoadState, checkWorlds: boolean): XYCoord {
+  /** Nested PROCEDURE GetXY(Line: LineStr; VAR x,y: Integer). */
+  const getXY = (line: string): { x: number; y: number } => {
+    if (line === '') return { x: 0, y: 0 };
+    const commaPos = pos(',', line);
+    const vx = val(copy(line, 1, commaPos - 1));
+    if (vx.error) {
+      scenaError(ctx, 'ERROR: Illegal coordinate "' + line + '"');
+      return { x: 0, y: 0 };
+    }
+    const vy = val(copy(line, commaPos + 1, 5));
+    if (vy.error) {
+      scenaError(ctx, 'ERROR: Illegal coordinate "' + line + '"');
+      return { x: 0, y: 0 };
+    }
+    return { x: vx.value, y: vy.value };
+  };
+
+  const t = dfa1NextToken(ctx.sf);
+  let token = t.result;
+  if (t.error) {
+    scenaError(ctx, 'ERROR: Bad token "' + token + '"');
+    return Limbo;
+  }
+
+  const commaPos = pos(',', token);
+  const colonPos = pos(':', token);
+  let header = copy(token, 1, 2);
+  if (header.length > 0) header = upCase(header[0]) + header.slice(1);
+  if (header === 'Z:') {
+    const v = val(copy(token, 3, 5));
+    if (v.error) {
+      scenaError(ctx, 'ERROR: Illegal zone coordinate "' + token + '"');
+      return Limbo;
+    }
+    const zone = zoneOf(ctx, st, v.value);
+    if (zone === null) return Limbo;
+    return getRandomXY(ctx, zone.x1, zone.y1, zone.x2, zone.y2, checkWorlds);
+  } else if (header === 'R:') {
+    const rx = getRandomRange(copy(token, 3, commaPos - 3));
+    const ry = getRandomRange(copy(token, commaPos + 1, 10));
+    if (inGalaxy(rx.low, ry.low) && inGalaxy(rx.high, ry.high)) {
+      return getRandomXY(ctx, rx.low, ry.low, rx.high, ry.high, checkWorlds);
+    }
+    scenaError(ctx, 'ERROR: Illegal random coordinates "' + token + '"');
+    return Limbo;
+  } else if (colonPos !== 0) {
+    const rx = getRandomRange(copy(token, colonPos + 1, commaPos - colonPos - 1));
+    const ry = getRandomRange(copy(token, commaPos + 1, 10));
+    token = allUpCase(copy(token, 1, colonPos - 1));
+    // (XYPoint names are String8: a longer name was truncated when defined and never matches here.)
+    let i = MaxNoOfXYPoints;
+    while (i > 0 && token !== st.xyPoint[i].name) i--;
+
+    if (i !== 0) {
+      const tempX1 = st.xyPoint[i].xy.x + rx.low;
+      const tempX2 = st.xyPoint[i].xy.x + rx.high;
+      const tempY1 = st.xyPoint[i].xy.y + ry.low;
+      const tempY2 = st.xyPoint[i].xy.y + ry.high;
+      if (inGalaxy(tempX1, tempY1) && inGalaxy(tempX2, tempY2)) {
+        return getRandomXY(ctx, tempX1, tempY1, tempX2, tempY2, checkWorlds);
+      }
+      scenaError(ctx, 'ERROR: Relative coordinates outside of galaxy.');
+      return Limbo;
+    }
+    scenaError(ctx, 'ERROR: XYPoint not found "' + token + '"');
+    return Limbo;
+  } else if (commaPos !== 0) {
+    const c = getXY(token);
+    if (inGalaxy(c.x, c.y)) return xy(c.x, c.y);
+    scenaError(ctx, 'ERROR: Absolute coordinates outside of galaxy.');
+    return Limbo;
+  }
+  scenaError(ctx, 'ERROR: Illegal coordinate "' + token + '"');
+  return Limbo;
+}
+
+/** Pascal: PROCEDURE SetTrillumReserves(VAR SF: TEXT; VAR TriRes: Word); */
+function setTrillumReserves(ctx: ScenaCtx, st: LoadState): void {
+  st.triRes = nextInteger(ctx);
+  // (TriRes is a Word: a negative number wraps to a large one and fails the >100 test.)
+  if (st.triRes < 0 || st.triRes > 100) scenaError(ctx, 'ERROR: Illegal trillum reserve setting.');
+}
+
+/**
+ * Pascal: PROCEDURE LoadClassArray(VAR SF: TEXT; VAR CA: ClassArray);
+ * Sets up the class distribution table from the percentages in the file.
+ */
+function loadClassArray(ctx: ScenaCtx, ca: ClassArray): void {
+  if (ctx.debugScena) writeLn(ctx, 'DEBUG: ClassTable');
+
+  let index = 1;
+  for (let clsI: WorldClass = AmbCls; clsI <= VlcCls; clsI++) {
+    if (ctx.scenaVersion > 13 || clsI !== TerCls) {
+      const prob = nextInteger(ctx);
+      for (let i = index; i <= index + prob - 1; i++) {
+        // PORT-GUARD: a table adding up to more than 100 overruns CA in the original.
+        if (i >= 1 && i <= 100) ca[i] = clsI;
+      }
+      index = index + prob;
+    }
+  }
+
+  if (index !== 101) scenaError(ctx, 'ERROR: Class table probabilities do not add up to 100.');
+}
+
+/**
+ * Pascal: PROCEDURE LoadTechArray(VAR SF: TEXT; VAR TA: TechArray);
+ * Sets up the tech distribution table from the percentages in the file.
+ */
+function loadTechArray(ctx: ScenaCtx, ta: TechArray): void {
+  if (ctx.debugScena) writeLn(ctx, 'DEBUG: TechTable');
+
+  let index = 1;
+  for (let tchI: TechLevel = PreTchLvl; tchI <= GteTchLvl; tchI++) {
+    const prob = nextInteger(ctx);
+    for (let i = index; i <= index + prob - 1; i++) {
+      // PORT-GUARD: a table adding up to more than 100 overruns TA in the original.
+      if (i >= 1 && i <= 100) ta[i] = tchI;
+    }
+    index = index + prob;
+  }
+
+  if (index !== 101) scenaError(ctx, 'ERROR: Tech table probabilities do not add up to 100.');
+}
+
+/** Pascal: PROCEDURE DefineXYPoint(VAR SF: TEXT; VAR XYPoint: XYPointArray; VAR Zone: ZoneArray); */
+function defineXYPoint(ctx: ScenaCtx, st: LoadState): void {
+  let i = MaxNoOfXYPoints;
+  while (i > 0 && st.xyPoint[i].name !== '') i--;
+
+  const t = dfa1NextToken(ctx.sf);
+  if (t.error) scenaError(ctx, 'ERROR: Bad token "' + t.result + '"');
+  else {
+    const newXYPoint = t.result.slice(0, 8); // String8
+    const newXY = getNextXY(ctx, st, false);
+
+    if (i === 0) scenaError(ctx, 'ERROR: Too many XYPoints defined.');
+    else {
+      st.xyPoint[i].name = allUpCase(newXYPoint);
+      st.xyPoint[i].xy = newXY;
+
+      if (ctx.debugScena) {
+        writeLn(ctx, 'DEBUG: DefineXY (' + st.xyPoint[i].xy.x + ',' + st.xyPoint[i].xy.y + ')');
+      }
+    }
+  }
+}
+
+/** Pascal: PROCEDURE DefineZone(VAR SF: TEXT; VAR XYPoint: XYPointArray; VAR Zone: ZoneArray); */
+function defineZone(ctx: ScenaCtx, st: LoadState): void {
+  const zNumber = nextInteger(ctx);
+  const xy1 = getNextXY(ctx, st, false);
+  const xy2 = getNextXY(ctx, st, false);
+  const zone = zoneOf(ctx, st, zNumber);
+  if (zone === null) return;
+  zone.x1 = xy1.x;
+  zone.y1 = xy1.y;
+  zone.x2 = xy2.x;
+  zone.y2 = xy2.y;
+
+  if (ctx.debugScena) {
+    writeLn(ctx, 'DEBUG: DefineZone ' + zNumber + '  (' + zone.x1 + ',' + zone.y1 + ' ' + zone.x2 + ',' + zone.y2 + ')');
+  }
+}
+
+/** Pascal: FUNCTION RandomTrillumReserves(Cls: WorldClass; RegionReserves: Word): Word; */
+function randomTrillumReserves(cls: WorldClass, regionReserves: number): number {
+  const temp = greaterInt(regionReserves + rnd(-25, 25), 0);
+  return round(temp * (TriResByClass[cls] / 100) + rnd(1, 100));
+}
+
+/** Pascal: PROCEDURE RndShips(...; VAR Ships: ShipArray); Ships (output) → return value. */
+function rndShips(
+  nfgt: number, nhkr: number, njmp: number, njtn: number, npen: number, nstr: number, ntrn: number,
+  tech: TechLevel, perCentVar: number, checkTech: boolean,
+): ShipArray {
+  const ships = newResArray();
+  ships[fgt] = thgLmt(rndVar(nfgt, perCentVar));
+  ships[hkr] = thgLmt(rndVar(nhkr, perCentVar));
+  ships[jmp] = thgLmt(rndVar(njmp, perCentVar));
+  ships[jtn] = thgLmt(rndVar(njtn, perCentVar));
+  ships[pen] = thgLmt(rndVar(npen, perCentVar));
+  ships[ssp] = thgLmt(rndVar(nstr, perCentVar));
+  ships[trn] = thgLmt(rndVar(ntrn, perCentVar));
+
+  if (checkTech) {
+    for (let shpI = fgt; shpI <= trn; shpI++) {
+      if (!TechDev[tech].has(shpI)) ships[shpI] = 0;
+    }
+  }
+  return ships;
+}
+
+/** Pascal: PROCEDURE RndCargo(...; VAR Cargo: CargoArray); Cargo (output) → return value. */
+function rndCargo(
+  nmen: number, nnnj: number, namb: number, nche: number, nmet: number, nsup: number, ntri: number,
+  tech: TechLevel, perCentVar: number, checkTech: boolean,
+): CargoArray {
+  const cargo = newResArray();
+  cargo[men] = thgLmt(rndVar(nmen, perCentVar));
+  cargo[nnj] = thgLmt(rndVar(nnnj, perCentVar));
+  cargo[amb] = thgLmt(rndVar(namb, perCentVar));
+  cargo[che] = thgLmt(rndVar(nche, perCentVar));
+  cargo[met] = thgLmt(rndVar(nmet, perCentVar));
+  cargo[sup] = thgLmt(rndVar(nsup, perCentVar));
+  cargo[tri] = thgLmt(rndVar(ntri, perCentVar));
+
+  if (checkTech) {
+    for (let carI = men; carI <= tri; carI++) {
+      if (!TechDev[tech].has(carI)) cargo[carI] = 0;
+    }
+  }
+  return cargo;
+}
+
+/** Pascal: PROCEDURE RndDefns(...; VAR Defns: DefnsArray); Defns (output) → return value. */
+function rndDefns(
+  nLAM: number, ndef: number, nGDM: number, nion: number,
+  tech: TechLevel, perCentVar: number, checkTech: boolean,
+): DefnsArray {
+  const defns = newResArray();
+  defns[LAM] = thgLmt(rndVar(nLAM, perCentVar));
+  defns[def] = thgLmt(rndVar(ndef, perCentVar));
+  defns[GDM] = thgLmt(rndVar(nGDM, perCentVar));
+  defns[ion] = thgLmt(rndVar(nion, perCentVar));
+
+  if (checkTech) {
+    for (let defI = LAM; defI <= ion; defI++) {
+      if (!TechDev[tech].has(defI)) defns[defI] = 0;
+    }
+  }
+  return defns;
+}
+
+/**
+ * Pascal: PROCEDURE SetUpWorld(WorldID; Cls; Tech; Typ; Emp; Pop; Eff; Special;
+ *                              Nfgt..Ntrn; Nmen..Ntri; NLAM..Nion: Integer; CheckTech: Boolean);
+ *
+ * `ships`, `cargo`, `defns` are the three groups of seven / seven / four
+ * integer parameters, in the Pascal parameter order.
+ *
+ * `skipped` (port addition, see the PORT-GUARDs in createWorld, createBase and
+ * createRandomWorlds): the object does not exist because its slot number is
+ * beyond the array; only the random draws are made, so that the rest of the
+ * scenario is generated from the same random sequence as in the original.
+ */
+function setUpWorld(
+  worldID: IDNumber, cls: WorldClass, tech: TechLevel, typ: WorldTypes, emp: Empire,
+  pop: number, eff: number, special: SetOfSpecialConditions,
+  ships: [number, number, number, number, number, number, number],
+  cargo: [number, number, number, number, number, number, number],
+  defns: [number, number, number, number],
+  checkTech: boolean,
+  skipped = false,
+): void {
+  if (skipped) {
+    rndShips(...ships, tech, 20, checkTech);
+    rndCargo(...cargo, tech, 20, checkTech);
+    rndDefns(...defns, tech, 20, checkTech);
+    return;
+  }
+  setClass(worldID, cls);
+  setTech(worldID, tech);
+  setType(worldID, typ);
+  setStatus(worldID, emp);
+  setPopulation(worldID, pop);
+  setEfficiency(worldID, eff);
+  setSpecial(worldID, special);
+  const coord = getCoord(worldID);
+  scout(emp, coord);
+  const indus = getOptimumIndus(worldID);
+  putIndus(worldID, indus);
+  putShips(worldID, rndShips(...ships, tech, 20, checkTech));
+  putCargo(worldID, rndCargo(...cargo, tech, 20, checkTech));
+  putDefns(worldID, rndDefns(...defns, tech, 20, checkTech));
+}
+
+/** CreateRndPlanet's local typed constant RndMilTechAdj: ARRAY [TechLevel] OF Real. */
+const RndMilTechAdj: number[] = [
+  // pt     p    pa     a    pw     w     j     b     s    pg     g
+  0.01, 0.02, 0.04, 0.05, 0.10, 0.30, 0.35, 0.60, 0.75, 0.95, 1.00,
+];
+
+/**
+ * Pascal: PROCEDURE CreateRndPlanet(ID: IDNumber; Coord: XYCoord; Class: WorldClass; T: TechLevel);
+ * `skipped`: see setUpWorld.
+ */
+function createRndPlanet(idn: IDNumber, coord: XYCoord, cls: WorldClass, t: TechLevel, skipped = false): void {
+  if (!skipped) {
+    createPlanet(idn, coord);
+    if (cls === TerCls) setTerraformTarget(idn, EthCls);
+  }
+  const eff = rnd(40, 60);
+  const pop = rndVar(trunc((1 + (eff - 50) / 500) * BasePop[t]), 10);
+  let mi = rnd(1, 33) + rnd(1, 34) + rnd(1, 33);
+  mi = round(mi * RndMilTechAdj[t]);
+
+  setUpWorld(idn, cls, t, IndTyp, Indep, pop, eff, new Set(),
+    [80 * mi, 7 * mi, 10 * mi, 6 * mi, 4 * mi, mi, 30 * mi],
+    [40 * mi, 0, 0, 30 * mi, 50 * mi, 25 * mi, 10 * mi],
+    [0, 30 * mi, 50 * mi, 40 * mi], true, skipped);
+  if (!skipped && cls === TerCls) setTerraformTarget(idn, EthCls);
+}
+
+/** Pascal: PROCEDURE Pause; — waits for a key when debugging. The key wait is dropped. */
+function pause(ctx: ScenaCtx): void {
+  if (ctx.debugScena) writeLn(ctx, 'Press any key ...');
+}
+
+/**
+ * Pascal: PROCEDURE CreateWorld(VAR SF: TEXT; VAR FirstWorld: Word; VAR NoOfPlayers: Empire;
+ *                               VAR XYPoint: XYPointArray; VAR Zone: ZoneArray);
+ */
+function createWorld(ctx: ScenaCtx, st: LoadState): void {
+  const n = nextInteger(ctx);
+
+  if (ctx.debugScena) writeLn(ctx, 'DEBUG: CreateWorld ' + n);
+
+  const coord = getNextXY(ctx, st, true);
+  let c = nextInteger(ctx);
+  if (ctx.scenaVersion < 14 && c >= 20) c++; // Change the class from Terraforming
+  const tl = nextInteger(ctx);
+  const t = nextInteger(ctx);
+  const e = nextInteger(ctx);
+  const pp = nextInteger(ctx);
+  const ef = nextInteger(ctx);
+  let triRes: number;
+  if (ctx.scenaVersion >= 12) triRes = nextInteger(ctx);
+  else triRes = 100;
+  const nLAM = nextInteger(ctx);
+  const ndef = nextInteger(ctx);
+  const nGDM = nextInteger(ctx);
+  const nion = nextInteger(ctx);
+  const nfgt = nextInteger(ctx);
+  const nhkr = nextInteger(ctx);
+  const njmp = nextInteger(ctx);
+  const njtn = nextInteger(ctx);
+  const npen = nextInteger(ctx);
+  const nssp = nextInteger(ctx);
+  const ntrn = nextInteger(ctx);
+  const nmen = nextInteger(ctx);
+  const nnnj = nextInteger(ctx);
+  const namb = nextInteger(ctx);
+  const nche = nextInteger(ctx);
+  const nmet = nextInteger(ctx);
+  const nsup = nextInteger(ctx);
+  const ntri = nextInteger(ctx);
+
+  const objID = id(Pln, st.firstWorld);
+  st.firstWorld++;
+  let emp = e as Empire;
+  let typ = t as WorldTypes;
+  if (emp !== Indep && !empireActive(emp)) {
+    emp = Indep;
+    typ = IndTyp;
+  }
+
+  // PORT-GUARD: a scenario that creates more than MaxNoOfPlanets worlds
+  // (AWAKEN.SCN creates 212) makes the original write beyond Universe^.Planet,
+  // into the starbase array. The port skips such a world: nothing is placed,
+  // but its random draws are still made (see setUpWorld).
+  const skipped = objID.index > MaxNoOfPlanets;
+
+  if (!skipped) createPlanet(objID, coord);
+  setUpWorld(objID, c as WorldClass, tl as TechLevel, typ, emp, rndVar(pp, 15), ef, new Set(),
+    [nfgt, nhkr, njmp, njtn, npen, nssp, ntrn],
+    [nmen, nnnj, namb, nche, nmet, nsup, ntri],
+    [nLAM, ndef, nGDM, nion], false, skipped);
+  const reserves = randomTrillumReserves(c as WorldClass, triRes);
+  if (skipped) return;
+  putTrillumReserves(objID, reserves);
+
+  if (typ === CapTyp) setCapital(emp, objID);
+}
+
+/**
+ * Pascal: PROCEDURE CreateBase(VAR SF: TEXT; VAR FirstBase: Word; VAR NoOfPlayers: Empire;
+ *                              VAR XYPoint: XYPointArray; VAR Zone: ZoneArray);
+ */
+function createBase(ctx: ScenaCtx, st: LoadState): void {
+  const n = nextInteger(ctx);
+
+  if (ctx.debugScena) writeLn(ctx, 'DEBUG: CreateStarbase ' + n);
+
+  const coord = getNextXY(ctx, st, true);
+  const sTyp = nextInteger(ctx);
+  const tl = nextInteger(ctx);
+  const t = nextInteger(ctx);
+  const e = nextInteger(ctx);
+  const pp = nextInteger(ctx);
+  const ef = nextInteger(ctx);
+  const nLAM = nextInteger(ctx);
+  const ndef = nextInteger(ctx);
+  const nGDM = nextInteger(ctx);
+  const nion = nextInteger(ctx);
+  const nfgt = nextInteger(ctx);
+  const nhkr = nextInteger(ctx);
+  const njmp = nextInteger(ctx);
+  const njtn = nextInteger(ctx);
+  const npen = nextInteger(ctx);
+  const nssp = nextInteger(ctx);
+  const ntrn = nextInteger(ctx);
+  const nmen = nextInteger(ctx);
+  const nnnj = nextInteger(ctx);
+  const namb = nextInteger(ctx);
+  const nche = nextInteger(ctx);
+  const nmet = nextInteger(ctx);
+  const nsup = nextInteger(ctx);
+  const ntri = nextInteger(ctx);
+
+  const objID = id(Base, st.firstBase);
+  const emp = e as Empire;
+  const baseTyp = sTyp as StarbaseTypes;
+
+  let typ: WorldTypes;
+  if (baseTyp === out) typ = OutTyp;
+  else if (baseTyp === cmm || baseTyp === frt) typ = BseTyp;
+  else typ = t as WorldTypes;
+
+  if (emp === Indep || empireActive(emp)) {
+    st.firstBase++;
+    // PORT-GUARD: more than MaxNoOfStarbases bases would write beyond
+    // Universe^.Starbase in the original; skipped like a surplus world.
+    const skipped = objID.index > MaxNoOfStarbases;
+    if (!skipped) createStarbase(objID, emp, coord, baseTyp);
+    setUpWorld(objID, ArtCls, tl as TechLevel, typ, emp, rndVar(pp, 15), ef, new Set(),
+      [nfgt, nhkr, njmp, njtn, npen, nssp, ntrn],
+      [nmen, nnnj, namb, nche, nmet, nsup, ntri],
+      [nLAM, ndef, nGDM, nion], false, skipped);
+    if (skipped) return;
+
+    if (typ === CapTyp) setCapital(emp, objID);
+  }
+}
+
+/**
+ * Pascal: PROCEDURE CreateGate(VAR SF: TEXT; NoOfPlayers: Empire;
+ *                              VAR XYPoint: XYPointArray; VAR Zone: ZoneArray);
+ */
+function createGate(ctx: ScenaCtx, st: LoadState): void {
+  const coord = getNextXY(ctx, st, true);
+  const gTyp = nextInteger(ctx) as StargateTypes;
+  const emp = nextInteger(ctx) as Empire;
+  const gateID = id(Gate, nextStargateSlot());
+  if (gateID.index > 0) createStargate(gateID, emp, gTyp, coord);
+  else scenaError(ctx, 'ERROR: Too many stargates created.');
+}
+
+/**
+ * Pascal: PROCEDURE CreateRandomWorlds(VAR SF: TEXT; VAR FirstWorld: Word;
+ *                                      VAR ClassTable: ClassArray; VAR TechTable: TechArray;
+ *                                      TriRes: Word; VAR Zone: ZoneArray);
+ */
+function createRandomWorlds(ctx: ScenaCtx, st: LoadState): void {
+  const noOfWorlds = nextInteger(ctx);
+  const zNumber = nextInteger(ctx);
+  const zone = zoneOf(ctx, st, zNumber);
+  if (zone === null) return;
+
+  for (let i = st.firstWorld; i <= st.firstWorld + noOfWorlds - 1; i++) {
+    const objID = id(Pln, i);
+    const coord = getRandomXY(ctx, zone.x1, zone.y1, zone.x2, zone.y2, true);
+    let safety = 0;
+    let cls: WorldClass;
+    let tech: TechLevel;
+    do {
+      cls = st.classTable[rnd(1, 100)];
+      tech = st.techTable[rnd(1, 100)];
+      safety++;
+    } while (!(safety > 100 || tech >= MinTechForClass[cls]));
+    if (safety > 100) scenaError(ctx, 'ERROR: Incompatible class and tech tables.');
+    // PORT-GUARD: worlds beyond MaxNoOfPlanets are skipped (see createWorld).
+    const skipped = i > MaxNoOfPlanets;
+    createRndPlanet(objID, coord, cls, tech, skipped);
+    const reserves = randomTrillumReserves(cls, st.triRes);
+    if (!skipped) putTrillumReserves(objID, reserves);
+  }
+
+  st.firstWorld = st.firstWorld + noOfWorlds;
+}
+
+/**
+ * Pascal: PROCEDURE ReadModifierList(VAR SF: TEXT; VAR Modifiers: SetOfEmpireModifiers);
+ * Modifiers (output) → return value.
+ */
+function readModifierList(ctx: ScenaCtx): SetOfEmpireModifiers {
+  const modifiers: SetOfEmpireModifiers = new Set();
+  if (ctx.scenaVersion >= 12) {
+    const noOfModifiers = nextInteger(ctx);
+    for (let i = 1; i <= noOfModifiers; i++) {
+      const modToken = allUpCase(dfa1NextToken(ctx.sf).result.slice(0, 16)); // String16
+      if (modToken === 'CENTRAL') modifiers.add(CentralEMD);
+    }
+  }
+  return modifiers;
+}
+
+/**
+ * The technology-list part shared by CreatePlayerEmpire and CreateNPEmpire:
+ * everything of the previous tech level, plus the listed technologies, limited
+ * to what exists at `tech`. Reads NoOfTechs and the list from the file.
+ */
+function readKnownTechs(ctx: ScenaCtx, tech: TechLevel): TechnologySet {
+  // PORT-GUARD: Pred(PreTchLvl) indexes before TechDev in the original; taken as [].
+  const knownTechs: TechnologySet = new Set(tech > PreTchLvl ? TechDev[tech - 1] : []);
+  const noOfTechs = nextInteger(ctx);
+  for (let i = 1; i <= noOfTechs; i++) knownTechs.add(nextInteger(ctx) as TechnologyTypes);
+  const limit = TechDev[tech];
+  for (const x of [...knownTechs]) if (!limit || !limit.has(x)) knownTechs.delete(x);
+  return knownTechs;
+}
+
+/**
+ * Pascal: PROCEDURE CreatePlayerEmpire(VAR SF: TEXT; NoOfPlayers: Empire;
+ *                                      VAR EmpireName,Password: EmpireNameArray;
+ *                                      VAR Sex: SexArray; VAR EmpsCreated: Word);
+ */
+function createPlayerEmpire(ctx: ScenaCtx, st: LoadState): void {
+  const pl = nextInteger(ctx);
+  const revFactor = nextInteger(ctx);
+  const tl = nextInteger(ctx);
+  const tech = tl as TechLevel;
+  const knownTechs = readKnownTechs(ctx, tech);
+
+  const modifiers = readModifierList(ctx);
+
+  const emp = pl as Empire;
+  // In other words, if the empire name has been filled in
+  if ((st.empireName[emp] ?? '') !== '') {
+    createEmpire(emp, true, st.sex[emp], st.empireName[emp], st.password[emp],
+      EmptyQuadrant, tech, knownTechs, revFactor, modifiers, G.year);
+    st.nextEmpToCreate++;
+  }
+}
+
+/** Pascal: PROCEDURE CreateNPEmpire(VAR SF: TEXT; VAR EmpireName: EmpireNameArray; VAR NextEmp: Word); */
+function createNPEmpire(ctx: ScenaCtx, st: LoadState): void {
+  const e = nextInteger(ctx);
+  const et = nextInteger(ctx);
+  let name = dfa1NextToken(ctx.sf).result.slice(0, 32); // String32
+  const revFactor = nextInteger(ctx);
+  const tl = nextInteger(ctx);
+  const tech = tl as TechLevel;
+  // (The Pascal reads NoOfTechs before taking TechDev[Pred(Tech)]; no difference.)
+  const knownTechs = readKnownTechs(ctx, tech);
+
+  const modifiers = readModifierList(ctx);
+
+  const emp = e as Empire;
+  const eTyp = et as NPEmpireTypes;
+
+  if (!empireActive(emp)) {
+    // (The chosen name is not entered in EmpireName, so two NPEs can draw the same one.)
+    if (name === 'RndName') name = getRandomEmpireName(st.empireName);
+
+    createEmpire(emp, false, Boolean(rnd(0, 1)), name, '',
+      EmptyQuadrant, tech, knownTechs, revFactor, modifiers, G.year);
+    initializeNPE(emp, eTyp);
+    st.nextEmpToCreate++;
+  }
+}
+
+/** Pascal: PROCEDURE NebulaeBand; */
+function nebulaeBand(): void {
+  // InitX is the x-coordinate on which the strip of nebula will start. It
+  // goes from the top down and tilts either to the left or the right.
+  const initX = rnd(1, G.sizeOfGalaxy);
+
+  let xDisp: number;
+  if (initX <= div(G.sizeOfGalaxy, 4)) xDisp = rnd(0, 3);
+  else if (initX >= div(G.sizeOfGalaxy * 3, 4)) xDisp = rnd(-3, 0);
+  else xDisp = rnd(-3, 3);
+
+  let startX = initX;
+  for (let y = 1; y <= G.sizeOfGalaxy; y++) {
+    const from = startX - rnd(1, 5);
+    const to = startX + rnd(1, 5);
+    for (let x = from; x <= to; x++) {
+      if (inGalaxy(x, y)) putNebula(xy(x, y), Nebula);
+    }
+
+    startX = startX + xDisp;
+  }
+}
+
+/** Pascal: PROCEDURE NebulaePatches(NoOfPatches: Word); */
+function nebulaePatches(noOfPatches: number): void {
+  for (let patch = 1; patch <= noOfPatches; patch++) {
+    const initX = rnd(1, G.sizeOfGalaxy);
+    const initY = rnd(1, G.sizeOfGalaxy);
+    const fromY = initY - rnd(1, 3);
+    const toY = initY + rnd(1, 3);
+    for (let y = fromY; y <= toY; y++) {
+      const fromX = initX - rnd(1, 4 - Math.abs(y - initY));
+      const toX = initX + rnd(1, 4 - Math.abs(y - initY));
+      for (let x = fromX; x <= toX; x++) {
+        if (inGalaxy(x, y)) putNebula(xy(x, y), Nebula);
+      }
+    }
+  }
+}
+
+/** Pascal: PROCEDURE CreateNebula(VAR SF: TEXT; VAR XYPoint: XYPointArray; VAR Zone: ZoneArray); */
+function createNebula(ctx: ScenaCtx, st: LoadState): void {
+  const nTyp = nextInteger(ctx);
+  const upperLeft = getNextXY(ctx, st, false);
+  const lowerRight = getNextXY(ctx, st, false);
+  for (let x = upperLeft.x; x <= lowerRight.x; x++) {
+    for (let y = upperLeft.y; y <= lowerRight.y; y++) {
+      if (inGalaxy(x, y)) putNebula(xy(x, y), nTyp as NebulaTypes);
+    }
+  }
+}
+
+/** Pascal: PROCEDURE CreateRandomNebula(VAR SF: TEXT); */
+function createRandomNebula(ctx: ScenaCtx): void {
+  const typ = nextInteger(ctx);
+  const min = nextInteger(ctx);
+  const max = nextInteger(ctx);
+  switch (typ) {
+    case 1:
+      nebulaeBand();
+      break;
+    case 2:
+      nebulaePatches(rnd(min, max));
+      break;
+  }
+}
+
+/** Pascal: PROCEDURE CreateSRMs(VAR SF: TEXT; VAR XYPoint: XYPointArray; VAR Zone: ZoneArray); */
+function createSRMs(ctx: ScenaCtx, st: LoadState): void {
+  const e = nextInteger(ctx);
+  const upperLeft = getNextXY(ctx, st, false);
+  const lowerRight = getNextXY(ctx, st, false);
+  for (let x = upperLeft.x; x <= lowerRight.x; x++) {
+    for (let y = upperLeft.y; y <= lowerRight.y; y++) {
+      if (inGalaxy(x, y)) {
+        const p = xy(x, y);
+        const objID = getObject(p);
+        if (objID.objTyp === Void) putMine(p, e as Empire);
+      }
+    }
+  }
+}
+
+/** Pascal: PROCEDURE SkipDescriptions(VAR SF: TEXT); */
+function skipDescriptions(ctx: ScenaCtx): void {
+  let line: string;
+  do {
+    line = allUpCase(ctx.sf.readLn().slice(0, 80)); // LineStr
+  } while (!(pos('ENDDESCRIPTION', line) !== 0 || ctx.sf.eof()));
+
+  // (Also raised when ENDDESCRIPTION is the very last line of the file, as in the original.)
+  if (ctx.sf.eof()) scenaError(ctx, 'ERROR: EndDescription not found.');
 }
 
 /**
@@ -600,8 +1357,75 @@ export function getRandomEmpireName(empireName: EmpireNameArray): string {
  *  - The prompts, the suggestions menu and the password re-typing are UI.
  */
 export function inputEmpireName(empireName: EmpireNameArray, input: NewPlayerSetup): ResolvedPlayerSetup {
-  void empireName; void input;
-  throw new Error('not implemented: inputEmpireName');
+  const rndName = getRandomEmpireName(empireName);
+
+  let name = input.name.slice(0, 32); // InputString(...,32,Name)
+  if (name === '') name = rndName;
+  name = upCase(name[0]) + name.slice(1);
+
+  // get sex
+  let isAnEmpress: boolean;
+  if (input.isAnEmpress === false) isAnEmpress = false;
+  else if (input.isAnEmpress === true) isAnEmpress = true;
+  else isAnEmpress = Boolean(rnd(0, 1));
+
+  // get password
+  const password = input.password.slice(0, 8); // String8
+
+  return { name, password, isAnEmpress };
+}
+
+/**
+ * Pascal: PROCEDURE RandomizePlayers(Next,Max: Word; VAR EmpNames: EmpireNameArray;
+ *                                    VAR Passes: EmpireNameArray; VAR Sexes: SexArray);
+ *
+ * v2.0: shuffles the names / passwords / sexes of the empire slots Next..Max
+ * (the player empires not yet created; Max = MaxPlay-1, so slots nobody
+ * plays take part and a player can end up in any of them).
+ * The three arrays are modified in place.
+ */
+function randomizePlayers(
+  ctx: ScenaCtx, next: number, max: number,
+  empNames: EmpireNameArray, passes: EmpireNameArray, sexes: SexArray,
+): void {
+  // PORT-GUARD: Order is ARRAY [0..7] (this assumes a MaxNoOfEmpires of Empire8).
+  if (max > 7) max = 7;
+  const order: number[] = new Array<number>(8).fill(0);
+  const tmpNames = newEmpireNameArray();
+  const tmpPasses = newEmpireNameArray();
+  const tmpSex = newSexArray();
+
+  if (ctx.debugScena) {
+    writeLn(ctx, 'DEBUG: RandomizePlayers');
+    for (let i = next; i <= max; i++) writeLn(ctx, i + ':  ' + empNames[i]);
+  }
+  if (next < max) { // That is, more than 1 player empire has yet to be made
+    order[next] = rnd(next, max);
+    for (let i = next + 1; i <= max; i++) {
+      let ok: boolean;
+      do {
+        ok = true;
+        order[i] = rnd(next, max);
+        for (let j = next; j <= i - 1; j++) {
+          if (order[j] === order[i]) ok = false;
+        }
+      } while (!ok); // repeat until it doesn't repeat any previous value in Order[]
+    }
+
+    // Now each number from Next to Max has a unique place in Order[Next..Max].
+    // So now let's shuffle stuff according to that.
+    for (let i = next; i <= max; i++) {
+      tmpNames[i] = empNames[order[i]];
+      tmpPasses[i] = passes[order[i]];
+      tmpSex[i] = sexes[order[i]];
+    }
+    for (let i = next; i <= max; i++) {
+      empNames[i] = tmpNames[i];
+      passes[i] = tmpPasses[i];
+      sexes[i] = tmpSex[i];
+      if (ctx.debugScena) writeLn(ctx, i + ':  ' + empNames[i]);
+    }
+  }
 }
 
 /**
@@ -640,8 +1464,110 @@ export function inputEmpireName(empireName: EmpireNameArray, input: NewPlayerSet
  * G.empiresToMove / G.asyncTurns; see startNewGame.
  */
 export function loadScenario(text: string, setup: NewGameSetup): ScenarioResult {
-  void text; void setup;
-  throw new Error('not implemented: loadScenario');
+  const portError = (message: string, errorLine: number | null): ScenarioResult => ({
+    ok: false, error: message, errorLine, errors: [message], reports: [], output: [message],
+  });
+
+  const ctx = newScenaCtx(text);
+  const header = parseHeader(ctx);
+
+  // Port-level validation, before G is touched.
+  if (!header.valid) return portError('ERROR: Not an Anacreon scenario file.', null);
+  // (The original prints header errors and carries on with undefined numbers,
+  // or loops forever when BEGINTEXT / ENDTEXT is missing.)
+  if (header.error !== null) return portError(header.error, header.errorLine);
+  const players = header.playersFixed ? header.minPlayers : setup.noOfPlayers;
+  if (!Number.isInteger(players) || players < 1 || players > Empire8 + 1
+    || (!header.playersFixed && (players < header.minPlayers || players > header.maxPlayers))) {
+    return portError('ERROR: Illegal number of players "' + players + '"', null);
+  }
+
+  initializeUniverse(header.firstYear, header.sizeOfGalaxy, header.noOfPlanets);
+  ctx.scenarioError = false;
+  ctx.debugScena = false;
+
+  const noOfPlayers = (players - 1) as Empire;
+  const st: LoadState = {
+    firstWorld: 1,
+    firstBase: 1,
+    nextEmpToCreate: 0,
+    noOfPlayers,
+    empireName: newEmpireNameArray(),
+    password: newEmpireNameArray(),
+    sex: newSexArray(), // (not initialised in the original)
+    // (ClassTable / TechTable are not initialised in the original either.)
+    classTable: new Array<WorldClass>(101).fill(AmbCls),
+    techTable: new Array<TechLevel>(101).fill(PreTchLvl),
+    zone: [],
+    xyPoint: [],
+    triRes: 100,
+  };
+  for (let i = 0; i <= MaxNoOfZones; i++) st.zone.push({ x1: 0, y1: 0, x2: 0, y2: 0 });
+  for (let i = 0; i <= MaxNoOfXYPoints; i++) st.xyPoint.push({ name: '', xy: Limbo });
+
+  for (let emp: Empire = Empire1; emp <= noOfPlayers; emp++) {
+    const input = setup.players[emp] ?? { name: '', isAnEmpress: null, password: '' };
+    const r = inputEmpireName(st.empireName, input);
+    st.empireName[emp] = r.name;
+    st.password[emp] = r.password;
+    st.sex[emp] = r.isAnEmpress;
+  }
+
+  st.zone[1].x1 = 1;
+  st.zone[1].y1 = 1;
+  st.zone[1].x2 = header.sizeOfGalaxy;
+  st.zone[1].y2 = header.sizeOfGalaxy;
+
+  st.triRes = 100;
+
+  if (header.seed === 0) randomize();
+  else G.randSeed = header.seed >>> 0; // RandSeed:=Seed (an Integer, sign-extended)
+
+  const sf = ctx.sf;
+  let line: string;
+  do {
+    const t = dfa1NextToken(sf);
+    line = t.result;
+    if (t.error) scenaError(ctx, 'ERROR: Bad command token "' + line + '"');
+    else {
+      line = allUpCase(line);
+      if (line === 'DEBUGSCENARIO') ctx.debugScena = true;
+      else if (line === 'BEGINDESCRIPTION') skipDescriptions(ctx);
+      else if (line === 'CLASSTABLE') loadClassArray(ctx, st.classTable);
+      else if (line === 'CREATENEBULA') createNebula(ctx, st);
+      else if (line === 'CREATERANDOMNEBULA') createRandomNebula(ctx);
+      else if (line === 'RANDOMIZEPLAYERS') {
+        randomizePlayers(ctx, st.nextEmpToCreate, header.maxPlayers - 1, st.empireName, st.password, st.sex);
+      } else if (line === 'CREATESRMS') createSRMs(ctx, st);
+      else if (line === 'CREATEPLAYEREMPIRE') createPlayerEmpire(ctx, st);
+      else if (line === 'CREATENPEMPIRE') createNPEmpire(ctx, st);
+      else if (line === 'CREATERANDOMWORLDS') createRandomWorlds(ctx, st);
+      else if (line === 'CREATEWORLD') createWorld(ctx, st);
+      else if (line === 'CREATESTARBASE') createBase(ctx, st);
+      else if (line === 'CREATESTARGATE') createGate(ctx, st);
+      else if (line === 'DEFINEZONE') defineZone(ctx, st);
+      else if (line === 'DEFINEXY') defineXYPoint(ctx, st);
+      else if (line === 'REPORT') {
+        const report = dfa1NextToken(sf).result;
+        ctx.reports.push(report);
+        writeLn(ctx, report);
+      } else if (line === 'PAUSE') pause(ctx);
+      else if (line === 'TECHTABLE') loadTechArray(ctx, st.techTable);
+      else if (line === 'SETTRILLUMRESERVES') setTrillumReserves(ctx, st);
+      else if (line !== 'ENDSCENARIO') scenaError(ctx, 'ERROR: Unknown command "' + line + '"');
+    }
+  } while (!(line === 'ENDSCENARIO' || sf.eof() || ctx.scenarioError));
+
+  G.player = Empire1;
+
+  return {
+    ok: !ctx.scenarioError,
+    error: ctx.scenarioError ? ctx.errors[0] : null,
+    errorLine: ctx.scenarioError ? ctx.errorLine : null,
+    errors: ctx.errors,
+    reports: ctx.reports,
+    output: ctx.output,
+  };
 }
 
 /**
@@ -662,6 +1588,10 @@ export function loadScenario(text: string, setup: NewGameSetup): ScenarioResult 
  * @param scenaFilename  its file name, e.g. 'FENCES.SCN'
  */
 export function startNewGame(text: string, scenaFilename: string, setup: NewGameSetup): ScenarioResult {
-  void text; void scenaFilename; void setup;
-  throw new Error('not implemented: startNewGame');
+  const result = loadScenario(text, setup);
+  if (result.ok) {
+    G.scenaFilename = scenaFilename.slice(0, 16); // String16
+    setScenaText(text);
+  }
+  return result;
 }
