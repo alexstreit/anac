@@ -183,10 +183,16 @@ export class Session implements GameScreenHost {
     const setup: NewGameSetup = { noOfPlayers: n, players };
 
     const previous = G;
-    setG(newGameState());
     let result;
     try {
-      result = startNewGame(text, name, setup);
+      // Randomly generated galaxies occasionally fail to place a world (the original
+      // reports "No room for random world" and gives up). For scenarios without a fixed
+      // seed, simply roll a new galaxy.
+      for (let attempt = 0; ; attempt++) {
+        setG(newGameState());
+        result = startNewGame(text, name, setup);
+        if (result.ok || hd.seed !== 0 || attempt >= 25) break;
+      }
     } catch (e) {
       console.error(e);
       setG(previous);

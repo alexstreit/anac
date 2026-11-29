@@ -21,12 +21,16 @@ function start(file: string, seed: number): boolean {
   const text = readFileSync(join(dir, file), 'latin1');
   const hd = readScenarioHeader(text);
   expect(hd.valid).toBe(true);
-  setG(newGameState());
-  G.randSeed = seed;
   const players = [];
   for (let i = 0; i < hd.minPlayers; i++) players.push({ name: `Test${i + 1}`, isAnEmpress: false, password: '' });
-  const r = startNewGame(text, file.replace(/\.scn$/i, ''), { noOfPlayers: hd.minPlayers, players });
-  if (!r.ok) return false;
+  // Random galaxies occasionally cannot place a world (as in the original); the UI retries, so do we.
+  let ok = false;
+  for (let attempt = 0; attempt < 25 && !ok; attempt++) {
+    setG(newGameState());
+    G.randSeed = seed + attempt;
+    ok = startNewGame(text, file.replace(/\.scn$/i, ''), { noOfPlayers: hd.minPlayers, players }).ok;
+  }
+  if (!ok) return false;
   resetEmpiresToMove();
   G.asyncTurns = false;
   return true;
