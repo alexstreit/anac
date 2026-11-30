@@ -18,7 +18,7 @@ const dir = join(__dirname, '..', 'public', 'scenarios');
 const files = readdirSync(dir).filter((f) => /\.scn$/i.test(f)).sort();
 
 function start(file: string, seed: number): boolean {
-  const text = readFileSync(join(dir, file), 'latin1');
+  const text = readFileSync(join(dir, file), 'utf8');
   const hd = readScenarioHeader(text);
   expect(hd.valid).toBe(true);
   const players = [];
