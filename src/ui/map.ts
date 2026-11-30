@@ -61,27 +61,27 @@ export interface MapCallbacks {
 
 export class GalaxyMap {
   readonly canvas: HTMLCanvasElement;
-  private ctx: CanvasRenderingContext2D;
-  private cb: MapCallbacks;
-  private player: Empire = 0;
+  protected ctx: CanvasRenderingContext2D;
+  protected cb: MapCallbacks;
+  protected player: Empire = 0;
 
   /** font size in CSS px (zoom) */
-  private fontPx = 16;
-  private charW = 9.6;
-  private rowH = 18;
+  protected fontPx = 16;
+  protected charW = 9.6;
+  protected rowH = 18;
   /** top-left of the view in map pixels */
-  private originX = 0;
-  private originY = 0;
+  protected originX = 0;
+  protected originY = 0;
   cursor: XYCoord = xy(1, 1);
   showNames = true;
   showCourses = true;
   overlay: MapOverlay = {};
 
-  private drag: { x: number; y: number; ox: number; oy: number; moved: boolean } | null = null;
-  private pinch: { d: number; font: number } | null = null;
-  private pointers = new Map<number, { x: number; y: number }>();
-  private ro: ResizeObserver;
-  private raf = 0;
+  protected drag: { x: number; y: number; ox: number; oy: number; moved: boolean } | null = null;
+  protected pinch: { d: number; font: number } | null = null;
+  protected pointers = new Map<number, { x: number; y: number }>();
+  protected ro: ResizeObserver;
+  protected raf = 0;
 
   constructor(cb: MapCallbacks) {
     this.cb = cb;
@@ -116,11 +116,11 @@ export class GalaxyMap {
     this.player = p;
   }
 
-  private get cellW(): number {
+  protected get cellW(): number {
     return this.charW * 3;
   }
 
-  private measure(): void {
+  protected measure(): void {
     this.ctx.font = `${this.fontPx}px ${getComputedStyle(document.documentElement).getPropertyValue('--mono') || 'monospace'}`;
     this.charW = Math.max(4, this.ctx.measureText('M').width);
     this.rowH = Math.round(this.fontPx * 1.2);
@@ -186,6 +186,18 @@ export class GalaxyMap {
     else this.requestDraw();
   }
 
+  /** Centre of a sector in canvas CSS pixels. */
+  sectorCenter(s: XYCoord): [number, number] {
+    return [(s.x + 0.5) * this.cellW - this.originX, (s.y + 0.5) * this.rowH - this.originY];
+  }
+
+  /** Scroll the view by a number of CSS pixels. */
+  panBy(dx: number, dy: number): void {
+    this.originX += dx;
+    this.originY += dy;
+    this.requestDraw();
+  }
+
   sectorAt(clientX: number, clientY: number): XYCoord | null {
     const rect = this.canvas.getBoundingClientRect();
     const x = Math.floor((clientX - rect.left + this.originX) / this.cellW);
@@ -196,7 +208,7 @@ export class GalaxyMap {
 
   /* --------------------------------------------------------- events */
 
-  private bind(): void {
+  protected bind(): void {
     const c = this.canvas;
     c.addEventListener('pointerdown', (ev) => {
       c.setPointerCapture(ev.pointerId);
@@ -305,7 +317,7 @@ export class GalaxyMap {
     this.raf = requestAnimationFrame(() => this.draw());
   }
 
-  private capitalXY(): XYCoord {
+  protected capitalXY(): XYCoord {
     const cap = G.universe.empireData[this.player]?.capital;
     if (cap) {
       if (cap.objTyp === Pln) return G.universe.planet[cap.index].xy;

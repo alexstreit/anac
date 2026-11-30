@@ -129,10 +129,12 @@ export interface Prefs {
   confirmEndTurn: boolean;
   autoSave: boolean;
   yearlyReport: boolean;
+  /** Use the redesigned interface (preview). */
+  newInterface: boolean;
 }
 
 const PREFS_KEY = 'anacreon.prefs';
-const defaults: Prefs = { uiScale: 1, mapZoom: 16, showNames: true, showCourses: true, confirmEndTurn: true, autoSave: true, yearlyReport: true };
+const defaults: Prefs = { uiScale: 1, mapZoom: 16, showNames: true, showCourses: true, confirmEndTurn: true, autoSave: true, yearlyReport: true, newInterface: true };
 
 export function loadPrefs(): Prefs {
   try {

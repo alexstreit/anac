@@ -205,3 +205,4 @@ table.grid tr.sel td { background: var(--blue); color: var(--white); }
   .workspace, .workspace.side-wide { grid-template-columns: 1fr; grid-template-rows: minmax(45vh, 1fr) auto; }
   .side-pane { border-left: none; border-top: 1px solid var(--line); max-height: 45vh; }
 }
+.title-toggle { display: flex; gap: 0.5rem; align-items: center; padding: 0.3rem 0.2rem; color: var(--text); cursor: pointer; }

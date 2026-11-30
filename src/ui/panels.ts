@@ -123,7 +123,7 @@ class SectionList {
 }
 
 /** Objects the player can refer to in a sector (same rule as the map: MAPWIND.PAS GetMapObject). */
-function objectsAt(player: Empire, s: XYCoord): IDNumber[] {
+export function objectsAt(player: Empire, s: XYCoord): IDNumber[] {
   const out: IDNumber[] = [];
   const obj = getObject(s);
   if ((obj.objTyp === Pln || obj.objTyp === Base || obj.objTyp === Gate || obj.objTyp === Con) && known(player, obj)) out.push(obj);
@@ -140,7 +140,7 @@ function isSelected(ui: UIContext, idn: IDNumber): boolean {
   return ui.selection !== null && sameID(ui.selection.id, idn);
 }
 
-function coordText(s: XYCoord): string {
+export function coordText(s: XYCoord): string {
   return `${relativeX(s.x)},${relativeY(s.y)}`;
 }
 
@@ -392,7 +392,7 @@ function renderTable(ui: UIContext, el: HTMLElement, spec: TableSpec): void {
  * two sections is sorted (QuickSortD) on the first word of its ElementRecord
  * `(Pop: Byte = Hi(population); Tech: TechLevel)`, i.e. on technology level, then population DIV 256.
  */
-function worldList(player: Empire): IDNumber[] {
+export function worldList(player: Empire): IDNumber[] {
   const capID = getCapital(player);
   const data: IDNumber[] = [capID];
   const temp = new SectionList();
@@ -592,7 +592,7 @@ function renderWorlds(ui: UIContext, el: HTMLElement): void {
  * not scouted but KNOWN. Each of the four sections is sorted (QuickSortD) on the first word of
  * its ElementRecord, the XYCoord, i.e. on y, then x, descending.
  */
-function fleetList(player: Empire): IDNumber[] {
+export function fleetList(player: Empire): IDNumber[] {
   const temp = new SectionList();
   const add = (idn: IDNumber): void => {
     const c = getCoord(idn);
@@ -751,7 +751,7 @@ function renderFleets(ui: UIContext, el: HTMLElement): void {
  * NWSWIND.PAS InitNewsDataArray: first every item whose headline is not in LocalNews, then every
  * item whose headline is, each pass in list order.
  */
-function newsItems(player: Empire): { item: NewsRecord; index: number }[] {
+export function newsItems(player: Empire): { item: NewsRecord; index: number }[] {
   const list = getNewsList(player);
   const data: { item: NewsRecord; index: number }[] = [];
   list.forEach((item, index) => { if (!LocalNews.has(item.headline)) data.push({ item, index }); });
@@ -777,7 +777,7 @@ interface LackCache {
 }
 let lackCache: LackCache | null = null;
 
-function newsLine(player: Empire, item: NewsRecord, index: number): string {
+export function newsLine(player: Empire, item: NewsRecord, index: number): string {
   if (item.headline !== Lack && item.headline !== ConsLack) return getNewsLine(player, item);
 
   const list = getNewsList(player);
@@ -799,7 +799,7 @@ function newsLine(player: Empire, item: NewsRecord, index: number): string {
 }
 
 /** Where a news item happened, if it has a place the player can be shown. */
-function newsTarget(player: Empire, where: Location): { xy: XYCoord; id: IDNumber } | null {
+export function newsTarget(player: Empire, where: Location): { xy: XYCoord; id: IDNumber } | null {
   let target: IDNumber = EmptyQuadrant;
   let pos: XYCoord = where.xy;
   const t = where.id.objTyp;
@@ -1080,7 +1080,7 @@ function renderNames(ui: UIContext, el: HTMLElement): void {
 
 /* ==================================================================== INFO */
 
-interface Action {
+export interface Action {
   label: string;
   cmd: CommandName;
   pre: CommandParams;
@@ -1130,7 +1130,7 @@ function hasTarget(player: Empire, flt: IDNumber): boolean {
 }
 
 /** Context actions for the selected object. game.ts validates again and reports errors. */
-function objectActions(player: Empire, obj: IDNumber): Action[] {
+export function objectActions(player: Empire, obj: IDNumber): Action[] {
   const a: Action[] = [];
   const pre: CommandParams = { obj1: obj };
   const own = getStatus(obj) === player;

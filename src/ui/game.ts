@@ -26,7 +26,7 @@ import { fleetNextStatement } from '../engine/orders';
 import { TriToLaunch } from '../engine/datacnst';
 import { h, clear } from './dom';
 import { choose, confirm, dialogOpen, promptText, showLines } from './dialogs';
-import { GalaxyMap } from './map';
+import { GalaxyMap, MapCallbacks } from './map';
 import type { UIContext, CommandName, CommandParams } from './ctx';
 export type { CommandName, CommandParams } from './ctx';
 import { Prefs, savePrefs } from './storage';
@@ -63,7 +63,7 @@ interface ParmData {
   errorCond: Errors[];
 }
 
-interface Resolved {
+export interface Resolved {
   obj1: IDNumber;
   obj2: IDNumber;
   coord: XYCoord;
@@ -147,21 +147,21 @@ const ErrorText: Record<Errors, string> = {
   Destroyed: '* has been destroyed.',
 };
 
-interface MenuItemDef {
+export interface MenuItemDef {
   label: string;
   /** mnemonic letter (must occur in label) */
   key: string;
   cmd: CommandName;
   shortcut?: string;
 }
-interface MenuDef {
+export interface MenuDef {
   label: string;
   key: string;
   items: (MenuItemDef | null)[];
 }
 
 /** PLAYTURN.PAS InitializeMainMenu (plus this port's Save/Options/Help entries). */
-const MENUS: MenuDef[] = [
+export const MENUS: MenuDef[] = [
   {
     label: 'Game', key: 'G', items: [
       { label: 'Next turn', key: 'N', cmd: 'EndCom', shortcut: 'Ctrl+Enter' },
@@ -246,35 +246,35 @@ interface Pick {
 
 export class GameScreen implements UIContext {
   readonly root: HTMLElement;
-  private host: GameScreenHost;
-  private map: GalaxyMap;
-  private menubarEl!: HTMLElement;
-  private statusEl!: HTMLElement;
-  private tabsEl!: HTMLElement;
-  private tabBody!: HTMLElement;
-  private msgEl!: HTMLElement;
-  private errEl!: HTMLElement;
-  private promptEl!: HTMLElement;
-  private textEl!: HTMLElement;
-  private tipEl!: HTMLElement;
-  private coordEl!: HTMLElement;
-  private workspace!: HTMLElement;
+  protected host: GameScreenHost;
+  protected map: GalaxyMap;
+  protected menubarEl!: HTMLElement;
+  protected statusEl!: HTMLElement;
+  protected tabsEl!: HTMLElement;
+  protected tabBody!: HTMLElement;
+  protected msgEl!: HTMLElement;
+  protected errEl!: HTMLElement;
+  protected promptEl!: HTMLElement;
+  protected textEl!: HTMLElement;
+  protected tipEl!: HTMLElement;
+  protected coordEl!: HTMLElement;
+  protected workspace!: HTMLElement;
 
-  private busy = false;
-  private pick: Pick | null = null;
-  private turnDone: ((r: TurnResult) => void) | null = null;
-  private activeTab = 'info';
-  private openMenu = -1;
-  private keyHandler: (ev: KeyboardEvent) => void;
-  private docClick: (ev: MouseEvent) => void;
+  protected busy = false;
+  protected pick: Pick | null = null;
+  protected turnDone: ((r: TurnResult) => void) | null = null;
+  protected activeTab = 'info';
+  protected openMenu = -1;
+  protected keyHandler: (ev: KeyboardEvent) => void;
+  protected docClick: (ev: MouseEvent) => void;
 
   /** The current selection (shown in the Info panel). */
   selection: { xy: XYCoord; id: IDNumber } | null = null;
 
   constructor(host: GameScreenHost) {
     this.host = host;
-    this.map = new GalaxyMap({
-      onClick: (s) => this.mapClick(s),
+    this.map = this.createMap({
+      onClick: (s) => void this.mapClick(s),
       onHover: (s, x, y) => this.mapHover(s, x, y),
       onCursor: (s) => this.showCoord(s),
     });
@@ -296,13 +296,17 @@ export class GameScreen implements UIContext {
     this.root.remove();
   }
 
+  protected createMap(cb: MapCallbacks): GalaxyMap {
+    return new GalaxyMap(cb);
+  }
+
   get player(): Empire {
     return G.player;
   }
 
   /* ---------------------------------------------------------------- layout */
 
-  private build(): HTMLElement {
+  protected build(): HTMLElement {
     this.menubarEl = h('nav', { class: 'menubar', 'aria-label': 'Commands' });
     MENUS.forEach((m, mi) => {
       const drop = h('div', { class: 'menu-drop', role: 'menu' });
@@ -377,23 +381,23 @@ export class GameScreen implements UIContext {
     return h('div', { class: 'game' }, this.menubarEl, this.workspace, cmdline);
   }
 
-  private zoomBy(d: number): void {
+  protected zoomBy(d: number): void {
     this.map.setZoom(this.map.zoom + d);
     this.rememberZoom();
   }
-  private rememberZoom(): void {
+  protected rememberZoom(): void {
     this.host.prefs.mapZoom = this.map.zoom;
     savePrefs(this.host.prefs);
   }
 
-  private setOpenMenu(i: number): void {
+  protected setOpenMenu(i: number): void {
     this.openMenu = i;
     const tops = this.menubarEl.querySelectorAll('.menu-top');
     tops.forEach((t, k) => t.classList.toggle('open', k === i));
     if (i >= 0) (tops[i].querySelector('.menu-drop button') as HTMLElement | null)?.focus();
   }
 
-  private centerOnCapital(): void {
+  protected centerOnCapital(): void {
     const cap = G.universe.empireData[this.player].capital;
     if (cap.objTyp === Pln || cap.objTyp === Base) {
       const p = getCoord(cap);
@@ -402,7 +406,7 @@ export class GameScreen implements UIContext {
     }
   }
 
-  private showCoord(s: XYCoord): void {
+  protected showCoord(s: XYCoord): void {
     this.coordEl.textContent = `${relativeX(s.x)},${relativeY(s.y)}`;
   }
 
@@ -460,7 +464,7 @@ export class GameScreen implements UIContext {
 
   /* --------------------------------------------------------------- picking */
 
-  private startPick(kind: Pick['kind'], question: string, check?: (id: IDNumber) => string | null): Promise<{ xy: XYCoord; id: IDNumber; text: string } | null> {
+  protected startPick(kind: Pick['kind'], question: string, check?: (id: IDNumber) => string | null): Promise<{ xy: XYCoord; id: IDNumber; text: string } | null> {
     return new Promise((resolve) => {
       const input = h('input', { type: 'text', class: 'text-input', maxLength: 16, autocomplete: 'off', spellcheck: false, 'aria-label': question });
       const finish = (v: { xy: XYCoord; id: IDNumber; text: string } | null): void => {
@@ -505,7 +509,7 @@ export class GameScreen implements UIContext {
   }
 
   /** The typed form of a parameter (PLAYTURN InterpretParameter / DISPLAY InterpretObj). Returns an error line on failure. */
-  private interpretTyped(kind: Pick['kind'], text: string): { xy: XYCoord; id: IDNumber } | string {
+  protected interpretTyped(kind: Pick['kind'], text: string): { xy: XYCoord; id: IDNumber } | string {
     const player = this.player;
     const l: Location = getLocation(player, text);
     if (kind === 'object') {
@@ -527,7 +531,7 @@ export class GameScreen implements UIContext {
   }
 
   /** Objects the player can refer to in a sector (MAPWIND.PAS GetMapObject), plus gates and construction sites. */
-  private objectsAt(s: XYCoord): IDNumber[] {
+  protected objectsAt(s: XYCoord): IDNumber[] {
     const player = this.player;
     const out: IDNumber[] = [];
     const obj = getObject(s);
@@ -541,11 +545,11 @@ export class GameScreen implements UIContext {
     return out;
   }
 
-  private describe(obj: IDNumber): string {
+  protected describe(obj: IDNumber): string {
     return `${objectName(this.player, obj, true)}  (${empireName(getStatus(obj))})`;
   }
 
-  private async mapClick(s: XYCoord): Promise<void> {
+  protected async mapClick(s: XYCoord): Promise<void> {
     this.showCoord(s);
     const pick = this.pick;
     if (!pick) {
@@ -604,11 +608,11 @@ export class GameScreen implements UIContext {
     else pick.resolve({ xy: Limbo, id: objs[c], text: objectName(this.player, objs[c], false) });
   }
 
-  private coordText(s: XYCoord): string {
+  protected coordText(s: XYCoord): string {
     return `${relativeX(s.x)},${relativeY(s.y)}`;
   }
 
-  private mapHover(s: XYCoord | null, cx: number, cy: number): void {
+  protected mapHover(s: XYCoord | null, cx: number, cy: number): void {
     if (!s) {
       this.tipEl.hidden = true;
       return;
@@ -631,7 +635,7 @@ export class GameScreen implements UIContext {
   }
 
   /** Dashed course lines for the player's moving fleets and bases. */
-  private courses(): { from: XYCoord; to: XYCoord; own: boolean }[] {
+  protected courses(): { from: XYCoord; to: XYCoord; own: boolean }[] {
     const out: { from: XYCoord; to: XYCoord; own: boolean }[] = [];
     const player = this.player;
     for (let i = 1; i <= MaxNoOfFleets; i++) {
@@ -649,7 +653,7 @@ export class GameScreen implements UIContext {
 
   /* ------------------------------------------------------------------ tabs */
 
-  private renderTabs(): void {
+  protected renderTabs(): void {
     clear(this.tabsEl);
     for (const p of panels) {
       const badge = p.badge?.(this) ?? '';
@@ -685,7 +689,7 @@ export class GameScreen implements UIContext {
 
   /* -------------------------------------------------------------- keyboard */
 
-  private onKey(ev: KeyboardEvent): void {
+  protected onKey(ev: KeyboardEvent): void {
     if (dialogOpen() || !this.root.isConnected) return;
     const t = ev.target as HTMLElement;
     const typing = t instanceof HTMLInputElement || t instanceof HTMLTextAreaElement || t instanceof HTMLSelectElement;
@@ -734,12 +738,12 @@ export class GameScreen implements UIContext {
 
   /* -------------------------------------------------------------- commands */
 
-  private errText(e: Errors, parm: string): string {
+  protected errText(e: Errors, parm: string): string {
     return ErrorText[e].replace('@', myLord(this.player)).replace('%', empireName(this.player)).replace('*', parm);
   }
 
   /** PLAYTURN.PAS CheckForObjectErrors. Returns the first error or null. */
-  private checkObject(obj: IDNumber, cond: Errors[]): Errors | null {
+  protected checkObject(obj: IDNumber, cond: Errors[]): Errors | null {
     const player = this.player;
     const has = (e: Errors): boolean => cond.includes(e);
     const fleetActive = (o: IDNumber): boolean => G.setOfActiveFleets.has(o.index);
@@ -809,7 +813,7 @@ export class GameScreen implements UIContext {
   }
 
   /** PLAYTURN.PAS InterpretNewName + CheckForNewNameErrors. */
-  private checkNewName(name: string, cond: Errors[]): Errors | null {
+  protected checkNewName(name: string, cond: Errors[]): Errors | null {
     const player = this.player;
     if (name.length > 8) return 'NameTooLong';
     if (name === '' || name.includes(',')) return 'IllName';
@@ -831,7 +835,7 @@ export class GameScreen implements UIContext {
    * PLAYTURN.PAS GetParameters: ask for (or validate the supplied) parameters of a command.
    * Returns null if the player backed out or a supplied parameter was invalid.
    */
-  private async getParameters(cmd: CommandName, pre: CommandParams): Promise<Resolved | null> {
+  protected async getParameters(cmd: CommandName, pre: CommandParams): Promise<Resolved | null> {
     const r: Resolved = { obj1: EmptyQuadrant, obj2: EmptyQuadrant, coord: Limbo, newName: '' };
     const defs = ParameterData[cmd] ?? [];
     const player = this.player;
@@ -922,7 +926,7 @@ export class GameScreen implements UIContext {
   }
 
   /** PLAYTURN.PAS TrapCommandErrors. */
-  private trapCommandErrors(cmd: CommandName): boolean {
+  protected trapCommandErrors(cmd: CommandName): boolean {
     if (cmd === 'FLaunchCom') {
       let n = 0;
       for (let i = MaxNoOfFleets; i > 0 && n < NoOfFleetsPerEmpire; i--) if (G.setOfFleetsOf[this.player].has(i)) n++;
@@ -961,7 +965,7 @@ export class GameScreen implements UIContext {
   }
 
   /** PLAYTURN.PAS PlayerTakesTurn's CASE. */
-  private async dispatch(cmd: CommandName, p: Resolved): Promise<void> {
+  protected async dispatch(cmd: CommandName, p: Resolved): Promise<void> {
     switch (cmd) {
       /* Game */
       case 'AboutCom': return this.host.about();
@@ -1018,7 +1022,7 @@ export class GameScreen implements UIContext {
     }
   }
 
-  private finishTurn(r: TurnResult): void {
+  protected finishTurn(r: TurnResult): void {
     const done = this.turnDone;
     this.turnDone = null;
     if (this.pick) this.pick.resolve(null);
