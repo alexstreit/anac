@@ -81,12 +81,6 @@ export class NextScreen extends GameScreen {
 
   constructor(host: GameScreenHost) {
     super(host);
-    document.body.classList.add('nx-theme');
-  }
-
-  override destroy(): void {
-    document.body.classList.remove('nx-theme');
-    super.destroy();
   }
 
   protected override createMap(cb: MapCallbacks): GalaxyMap {

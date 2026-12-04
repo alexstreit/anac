@@ -84,12 +84,6 @@ export class Session implements GameScreenHost {
       h('button', { class: auto ? 'btn' : 'btn primary', onclick: () => void this.newGame() }, 'New game'),
       h('button', { class: 'btn', disabled: saves.length === 0, onclick: () => void this.loadMenu() }, 'Load a saved game'),
       h('button', { class: 'btn', onclick: () => void this.importFile() }, 'Load from a file…'),
-      h('label', { class: 'title-toggle' },
-        h('input', { type: 'checkbox', checked: this.prefs.newInterface, onchange: (ev: Event) => {
-          this.prefs.newInterface = (ev.target as HTMLInputElement).checked;
-          savePrefs(this.prefs);
-        } }),
-        'Use the new interface (preview)'),
       h('button', { class: 'btn', onclick: () => void this.options() }, 'Options'),
       h('button', { class: 'btn', onclick: () => void this.help() }, 'How to play'),
       h('button', { class: 'btn', onclick: () => void this.about() }, 'About'),
@@ -408,7 +402,7 @@ export class Session implements GameScreenHost {
   private async run(): Promise<void> {
     clear(this.app);
     this.screen?.destroy();
-    this.screen = this.prefs.newInterface ? new NextScreen(this) : new GameScreen(this);
+    this.screen = new NextScreen(this);
     let first = true;
     try {
       for (;;) {
