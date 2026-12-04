@@ -101,7 +101,7 @@ export class NextScreen extends GameScreen {
     this.attnEl = h('button', { type: 'button', class: 'nx-attn', hidden: true, onclick: () => { this.selection = null; this.setView('info', 'half'); } });
     this.msgEl = h('div', { class: 'nx-msg', role: 'status' });
     this.errEl = h('div', { class: 'nx-err', role: 'alert' });
-    this.textEl = h('div', { class: 'nx-toast' }, this.msgEl, this.errEl);
+    this.textEl = h('div', { class: 'nx-toast', title: 'Dismiss', onclick: () => { this.msgEl.textContent = ''; this.errEl.textContent = ''; } }, this.msgEl, this.errEl);
     this.promptEl = h('div', { class: 'nx-prompt cmd-prompt', hidden: true });
     this.tipEl = h('div', { class: 'map-tip', hidden: true });
     this.coordEl = h('div', { class: 'nx-coord' });

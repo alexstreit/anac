@@ -334,7 +334,7 @@ async function getGroups(fltID: IDNumber, heading: string): Promise<{ noOfGp: nu
       hd.note.textContent = sh[g.typ] > 0 ? fmt(sh[g.typ]) + ' more unassigned' : 'none left unassigned';
       for (const opt of Array.from(hd.sel.options)) {
         const t = Number(opt.value);
-        opt.textContent = cap(Plain[t]) + ' — ' + fmt(sh[t]) + ' unassigned';
+        opt.textContent = cap(Plain[t]) + ' (' + fmt(sh[t]) + ' free)';
       }
       if (hd.troops) {
         const room = (t: AttackTypes): number => thgLmt(round(TrnAdj[g.typ] * g.num * CargoSpace[t]));
