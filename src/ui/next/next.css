@@ -226,3 +226,13 @@ body.nx-theme .scroll-body { max-height: 72vh; }
 .nx-stat span { overflow-wrap: anywhere; line-height: 1.25; }
 .nx-stats { grid-template-columns: repeat(auto-fill, minmax(7.2rem, 1fr)); }
 @media (max-width: 640px) { body.nx-theme .scroll-body { max-height: 58vh; } }
+
+/* toasts float above everything (sheet, prompt) so messages are never hidden */
+.nx.game { position: relative; }
+.nx-toast { position: absolute; top: calc(4.2rem + env(safe-area-inset-top, 0px)); z-index: 30; }
+.nx-toast[hidden] { display: block; }
+.nx.picking .nx-toast { top: calc(11.5rem + env(safe-area-inset-top, 0px)); }
+/* errors and danger are red, not the accent */
+body.nx-theme .dlg-error, body.nx-theme .cmd-err, body.nx-theme .bad { color: #ff9a9a; }
+body.nx-theme .dlg-window.danger { border-color: #ff7b7b; }
+body.nx-theme .dlg-window.danger .btn.primary { background: #ff7b7b; border-color: #ff7b7b; }

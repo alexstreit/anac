@@ -33,8 +33,9 @@ import type { CommandName } from '../ctx';
 import { GalaxyMap, MapCallbacks } from '../map';
 import { savePrefs } from '../storage';
 import { closeUpElement } from '../commands/worlds';
-import { panels, objectActions, objectsAt, worldList, fleetList, newsItems, newsLine, newsTarget, coordText } from '../panels';
+import { objectActions, objectsAt, worldList, fleetList, newsItems, newsLine, newsTarget, coordText } from '../panels';
 import { NextMap, empireColor } from './nextmap';
+import { renderNewsView, renderEmpiresView, renderNamesView } from './views';
 import { deployFleetSheet } from './deploy';
 
 type View = 'info' | 'worlds' | 'fleets' | 'news' | 'empire' | 'more';
@@ -120,7 +121,7 @@ export class NextScreen extends GameScreen {
       tool('⤢', 'Show the whole galaxy', () => { this.map.fit(); this.rememberZoom(); }),
       tool('⌂', 'Centre on your capital', () => this.centerOnCapital()),
     );
-    const mapPane = h('div', { class: 'nx-map map-pane' }, this.map.canvas, tools, this.coordEl, this.tipEl, this.promptEl, this.textEl);
+    const mapPane = h('div', { class: 'nx-map map-pane' }, this.map.canvas, tools, this.coordEl, this.tipEl, this.promptEl);
 
     this.sheetTitle = h('div', { class: 'nx-sheet-title' });
     const handle = h('button', { type: 'button', class: 'nx-handle', 'aria-label': 'Resize panel' }, h('span'));
@@ -130,7 +131,7 @@ export class NextScreen extends GameScreen {
 
     this.navEl = h('nav', { class: 'nx-nav', 'aria-label': 'Views' });
 
-    return h('div', { class: 'nx game' }, top, h('div', { class: 'nx-main' }, mapPane, this.sheetEl), this.navEl);
+    return h('div', { class: 'nx game' }, top, h('div', { class: 'nx-main' }, mapPane, this.sheetEl), this.navEl, this.textEl);
   }
 
   /** Drag the handle (or the title) to resize the sheet; a tap cycles through its three sizes. */
@@ -234,8 +235,16 @@ export class NextScreen extends GameScreen {
   }
 
   declare private toastTimer: number;
+  declare private errTimer: number;
+  override error(line: string): void {
+    super.error(line);
+    this.textEl.hidden = false;
+    window.clearTimeout(this.errTimer);
+    if (line) this.errTimer = window.setTimeout(() => { this.errEl.textContent = ''; }, 8000);
+  }
   override message(line: string): void {
     super.message(line);
+    this.textEl.hidden = false;
     window.clearTimeout(this.toastTimer);
     if (line) this.toastTimer = window.setTimeout(() => { this.msgEl.textContent = ''; }, 5000);
   }
@@ -332,10 +341,10 @@ export class NextScreen extends GameScreen {
         case 'more': this.renderMore(); break;
         default: {
           this.sheetTitle.textContent = view === 'news' ? `News of ${G.year}` : 'Empires';
-          const p = panels.find((x) => x.id === view);
-          const host = h('div', { class: 'nx-legacy' });
+          const host = h('div');
           this.sheetBody.appendChild(host);
-          p?.render(this, host);
+          if (view === 'news') renderNewsView(this, host);
+          else renderEmpiresView(this, host);
         }
       }
     } catch (e) {
@@ -573,9 +582,9 @@ export class NextScreen extends GameScreen {
           h('button', { type: 'button', class: 'nx-act', onclick: () => void this.runCommand(i.cmd) }, cap(i.label.toLowerCase())))));
     }
     this.sheetBody.appendChild(h('h4', { class: 'nx-sec' }, 'Names'));
-    const host = h('div', { class: 'nx-legacy' });
+    const host = h('div');
     this.sheetBody.appendChild(host);
-    panels.find((p) => p.id === 'names')?.render(this, host);
+    renderNamesView(this, host);
     this.sheetBody.appendChild(h('h4', { class: 'nx-sec' }, 'Display'));
     const toggle = (label: string, on: boolean, fn: () => void): HTMLElement =>
       h('label', { class: 'nx-toggle' }, h('input', { type: 'checkbox', checked: on, onchange: fn }), label);
