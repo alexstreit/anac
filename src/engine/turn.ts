@@ -177,8 +177,23 @@ function ordinalString(n: number): string {
   }
 }
 
-/** PROLOG.PAS EmpireStatus: the status report shown at the start of each turn. */
-export function empireStatusReport(player: Empire): string[] {
+export interface EmpireStatusData {
+  totalWorlds: number;
+  /** in hundredths of a billion, as stored */
+  totalPop: number;
+  avrgEff: number;
+  avrgInd: number;
+  tech: number;
+  /** technologies mastered beyond those of the previous technology level */
+  newTechs: TechnologyTypes[];
+  /** indexed fgt..trn */
+  totalShips: number[];
+  /** year of reign, starting at 1 */
+  age: number;
+}
+
+/** The figures of PROLOG.PAS EmpireStatus (worlds, bases and fleets of the empire). */
+export function empireStatus(player: Empire): EmpireStatusData {
   let totalWorlds = 0;
   let totalPop = 0;
   let totalEff = 0;
@@ -201,9 +216,22 @@ export function empireStatusReport(player: Empire): string[] {
   for (let i = 1; i <= MaxNoOfFleets; i++) if (fleets.has(i)) add(id(Flt, i), false);
 
   const { tech, techSet } = getEmpireTechnology(player);
-  const avrgEff = totalWorlds > 0 ? round(totalEff / totalWorlds) : 0;
-  const avrgInd = totalWorlds > 0 ? round(totalInd / totalWorlds) : 0;
-  const age = empireAge(player) + 1;
+  // PORT-GUARD: Pred(Tech) of the lowest level does not exist; treat it as the empty set.
+  const below = tech > 0 ? TechDev[tech - 1] : new Set<TechnologyTypes>();
+  const tempTechSet = diff(techSet, below);
+  const newTechs: TechnologyTypes[] = [];
+  for (let t = LAM; t <= ter; t++) if (tempTechSet.has(t)) newTechs.push(t);
+  return {
+    totalWorlds, totalPop,
+    avrgEff: totalWorlds > 0 ? round(totalEff / totalWorlds) : 0,
+    avrgInd: totalWorlds > 0 ? round(totalInd / totalWorlds) : 0,
+    tech, newTechs, totalShips, age: empireAge(player) + 1,
+  };
+}
+
+/** PROLOG.PAS EmpireStatus as the original text report. */
+export function empireStatusReport(player: Empire): string[] {
+  const { totalWorlds, totalPop, avrgEff, avrgInd, tech, newTechs, totalShips, age } = empireStatus(player);
   const foundStr = `${age}${ordinalString(age)}`;
 
   const out: string[] = [];
@@ -215,17 +243,13 @@ export function empireStatusReport(player: Empire): string[] {
   );
   out.push(`The average industrial production is ${avrgInd} and the average efficiency is ${avrgEff}%.`);
   out.push('');
-  // PORT-GUARD: Pred(Tech) of the lowest level does not exist; treat it as the empty set.
-  const below = tech > 0 ? TechDev[tech - 1] : new Set<TechnologyTypes>();
-  const tempTechSet = diff(techSet, below);
-  if (tempTechSet.size === 0) {
+  if (newTechs.length === 0) {
     out.push(`None of the potential technologies of the ${TechN[tech]} level have been`);
     out.push('developed.');
   } else {
     out.push('The empire has mastered the following technologies:');
     let line = '';
-    for (let t = LAM; t <= ter; t++) {
-      if (!tempTechSet.has(t)) continue;
+    for (const t of newTechs) {
       const s = '     ' + TechnologyName[t];
       if (1 + line.length + s.length >= 77) {
         out.push(line);

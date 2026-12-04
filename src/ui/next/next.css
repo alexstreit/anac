@@ -73,7 +73,7 @@ body.nx-theme .map-tip { border-radius: 8px; border-color: var(--line); backgrou
 .nx-sheet[data-state='peek'] { height: 3.6rem; }
 .nx-sheet[data-state='half'] { height: 46%; }
 .nx-sheet[data-state='full'] { height: calc(100% - 0.5rem); }
-.nx-handle { background: none; border: none; padding: 0.45rem 0 0.2rem; cursor: pointer; display: flex; justify-content: center; }
+.nx-handle { touch-action: none; background: none; border: none; padding: 0.45rem 0 0.2rem; cursor: pointer; display: flex; justify-content: center; }
 .nx-handle span { width: 2.6rem; height: 0.3rem; border-radius: 999px; background: var(--gray); display: block; }
 .nx-sheet-title { padding: 0 1rem 0.4rem; font-weight: 700; color: var(--white); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .nx-sheet-body { flex: 1; min-height: 0; overflow: auto; padding: 0 0.75rem 1rem; overscroll-behavior: contain; }
@@ -209,3 +209,20 @@ body.nx-theme .title-screen .btn { border-radius: var(--radius); }
 body.nx-theme .att-shell, body.nx-theme .att-log { border-radius: 8px; }
 .nx-deploy-foot { position: sticky; bottom: -0.6rem; background: var(--panel); padding: 0.1rem 0 0.4rem; margin-top: 0.4rem; border-top: 1px solid var(--line); }
 .nx-deploy-foot .dlg-error { min-height: 0; }
+
+/* ---------------------------------------------------------------- title, prose, reports */
+.title-word { margin: 1.5rem 0 0; font-size: clamp(2rem, 11vw, 4.2rem); letter-spacing: 0.22em; padding-left: 0.22em; font-weight: 800; color: var(--white); text-align: center;
+  background: linear-gradient(180deg, #ffffff 20%, var(--accent) 100%); -webkit-background-clip: text; background-clip: text; -webkit-text-fill-color: transparent; }
+body.nx-theme .title-sub { color: var(--dim); letter-spacing: 0.3em; text-transform: uppercase; font-size: 0.85rem; margin-top: -0.6rem; }
+body.nx-theme h2.title-sub { letter-spacing: 0.05em; text-transform: none; font-size: 1.2rem; color: var(--white); margin: 0.5rem 0 0; }
+body.nx-theme .title-menu .btn { border-radius: var(--radius); min-height: 3.2rem; font-size: 1.02rem; }
+body.nx-theme .card { border-radius: var(--radius); padding: 0.85rem 1rem; background: var(--panel); }
+body.nx-theme .card h3 { font-size: 1.05rem; }
+.prose p { margin: 0 0 0.8rem; max-width: 65ch; line-height: 1.55; }
+.prose p.prose-right { text-align: right; color: var(--dim); margin: -0.4rem 0 0.2rem; font-style: italic; }
+.prose h4.nx-sec:first-child { margin-top: 0; }
+.nx-greet { color: var(--white); font-size: 1.05rem; margin: 0 0 0.8rem; line-height: 1.5; }
+body.nx-theme .scroll-body { max-height: 72vh; }
+.nx-stat span { overflow-wrap: anywhere; line-height: 1.25; }
+.nx-stats { grid-template-columns: repeat(auto-fill, minmax(7.2rem, 1fr)); }
+@media (max-width: 640px) { body.nx-theme .scroll-body { max-height: 58vh; } }

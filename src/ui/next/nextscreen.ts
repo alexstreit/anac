@@ -123,13 +123,56 @@ export class NextScreen extends GameScreen {
     const mapPane = h('div', { class: 'nx-map map-pane' }, this.map.canvas, tools, this.coordEl, this.tipEl, this.promptEl, this.textEl);
 
     this.sheetTitle = h('div', { class: 'nx-sheet-title' });
-    const handle = h('button', { type: 'button', class: 'nx-handle', 'aria-label': 'Resize panel', onclick: () => this.cycleSheet() }, h('span'));
+    const handle = h('button', { type: 'button', class: 'nx-handle', 'aria-label': 'Resize panel' }, h('span'));
+    this.bindSheetDrag(handle);
     this.sheetBody = h('div', { class: 'nx-sheet-body' });
     this.sheetEl = h('section', { class: 'nx-sheet', dataset: { state: this.sheetState } }, handle, this.sheetTitle, this.sheetBody);
 
     this.navEl = h('nav', { class: 'nx-nav', 'aria-label': 'Views' });
 
     return h('div', { class: 'nx game' }, top, h('div', { class: 'nx-main' }, mapPane, this.sheetEl), this.navEl);
+  }
+
+  /** Drag the handle (or the title) to resize the sheet; a tap cycles through its three sizes. */
+  private bindSheetDrag(handle: HTMLElement): void {
+    let startY = 0;
+    let startH = 0;
+    let moved = false;
+    let active = false;
+    const parentH = (): number => (this.sheetEl.parentElement?.getBoundingClientRect().height ?? window.innerHeight);
+    handle.addEventListener('pointerdown', (ev) => {
+      active = true;
+      moved = false;
+      startY = ev.clientY;
+      startH = this.sheetEl.getBoundingClientRect().height;
+      handle.setPointerCapture(ev.pointerId);
+    });
+    handle.addEventListener('pointermove', (ev) => {
+      if (!active) return;
+      const dy = startY - ev.clientY;
+      if (!moved && Math.abs(dy) < 6) return;
+      moved = true;
+      this.sheetEl.style.transition = 'none';
+      this.sheetEl.style.height = `${Math.max(56, Math.min(parentH() - 8, startH + dy))}px`;
+    });
+    const end = (): void => {
+      if (!active) return;
+      active = false;
+      if (!moved) {
+        this.cycleSheet();
+        return;
+      }
+      const hgt = this.sheetEl.getBoundingClientRect().height;
+      const frac = hgt / parentH();
+      this.sheetEl.style.transition = '';
+      this.sheetEl.style.height = '';
+      this.setSheet(frac < 0.22 ? 'peek' : frac < 0.7 ? 'half' : 'full');
+    };
+    handle.addEventListener('pointerup', end);
+    handle.addEventListener('pointercancel', end);
+    handle.addEventListener('keydown', (ev) => {
+      if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); this.cycleSheet(); }
+    });
   }
 
   private cycleSheet(): void {

@@ -502,14 +502,42 @@ export async function showLines(
 }
 
 /** Several pages of text with Next/Back (scenario introductions). Resolves false if cancelled. */
-export async function showPages(title: string, pages: string[][], opts: { last?: string } = {}): Promise<boolean> {
+/**
+ * Turn hard-wrapped fixed-width text into paragraphs: consecutive lines are joined,
+ * blank lines separate paragraphs, and deeply indented short lines (attributions,
+ * signatures) are kept as their own right-aligned lines.
+ */
+export function prose(lines: string[]): HTMLElement {
+  const box = h('div', { class: 'prose' });
+  let cur: string[] = [];
+  const flush = (): void => {
+    if (cur.length) box.appendChild(h('p', null, cur.join(' ').replace(/(\w)- (\w)/g, '$1$2').replace(/\s+/g, ' ').trim()));
+    cur = [];
+  };
+  for (const raw of lines) {
+    const line = raw.replace(/\s+$/, '');
+    const indent = line.length - line.trimStart().length;
+    if (line.trim() === '') flush();
+    else if (indent >= 20) {
+      flush();
+      box.appendChild(h('p', { class: 'prose-right' }, line.trim()));
+    } else {
+      if (indent >= 5 && cur.length) flush();
+      cur.push(line.trim());
+    }
+  }
+  flush();
+  return box;
+}
+
+export async function showPages(title: string, pages: string[][], opts: { last?: string; prose?: boolean } = {}): Promise<boolean> {
   if (pages.length === 0) return true;
   let i = 0;
   const body = h('div', { class: 'scroll-body' });
   const counter = h('span', { class: 'page-counter' });
   const paint = (): void => {
     clear(body);
-    body.appendChild(pre(pages[i], 'report'));
+    body.appendChild(opts.prose ? prose(pages[i]) : pre(pages[i], 'report'));
     counter.textContent = pages.length > 1 ? `Page ${i + 1} of ${pages.length}` : '';
     body.scrollTop = 0;
   };
@@ -518,7 +546,6 @@ export async function showPages(title: string, pages: string[][], opts: { last?:
     body: h('div', null, body, counter),
     width: 'min(94vw, 58rem)',
     buttons: [
-      { label: 'Back', action: () => { if (i > 0) { i--; paint(); } return undefined; } },
       {
         label: opts.last ?? 'Continue',
         kind: 'primary',
@@ -527,6 +554,7 @@ export async function showPages(title: string, pages: string[][], opts: { last?:
           return true;
         },
       },
+      { label: 'Back', action: () => { if (i > 0) { i--; paint(); } return undefined; } },
       { label: 'Cancel', kind: 'cancel', action: () => false },
     ],
   });

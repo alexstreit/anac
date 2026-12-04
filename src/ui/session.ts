@@ -17,9 +17,13 @@ import {
 } from '../engine/newgame';
 import { resetEmpiresToMove } from '../engine/environ';
 import {
-  setUpTurn, updateTurn, updateTurnAfterEmpireDestroyed, noMorePlayers, capitalLostLetter, empireStatusReport,
+  setUpTurn, updateTurn, updateTurnAfterEmpireDestroyed, noMorePlayers, capitalLostLetter, empireStatus,
 } from '../engine/turn';
 import { rnd } from '../engine/int';
+import { fgt, trn } from '../engine/types';
+import { TechN, TechnologyName, ThingNames } from '../engine/datacnst';
+import { cap, card, section, stat, statGrid } from './next/kit';
+import { ordinal } from './game';
 import { h, clear, pre } from './dom';
 import { choose, confirm, form, notice, openDialog, promptText, showLines, showPages } from './dialogs';
 import { GameScreen, GameScreenHost } from './game';
@@ -36,14 +40,6 @@ const SCENARIOS = [
   'INTRO', 'IMPERIUM', 'TRINITY', 'AFTERMAT', 'ARRONAX', 'EASTWEST', 'FENCES', 'JAKARTA', 'PERIPHER',
   'GAUNTLET', 'AWAKEN', 'Nebula',
 ];
-
-const LOGO = [
-  ' █████  ███    ██  █████   ██████ ██████  ███████  ██████  ███    ██',
-  '██   ██ ████   ██ ██   ██ ██      ██   ██ ██      ██    ██ ████   ██',
-  '███████ ██ ██  ██ ███████ ██      ██████  █████   ██    ██ ██ ██  ██',
-  '██   ██ ██  ██ ██ ██   ██ ██      ██   ██ ██      ██    ██ ██  ██ ██',
-  '██   ██ ██   ████ ██   ██  ██████ ██   ██ ███████  ██████  ██   ████',
-].join('\n');
 
 export class Session implements GameScreenHost {
   private app: HTMLElement;
@@ -90,8 +86,8 @@ export class Session implements GameScreenHost {
     );
     this.app.appendChild(
       h('main', { class: 'title-screen' },
-        h('div', { class: 'title-logo', 'aria-label': 'Anacreon' }, LOGO),
-        h('div', { class: 'title-sub' }, 'Reconstruction 4021  ·  version 2.0, in your browser'),
+        h('h1', { class: 'title-word' }, 'ANACREON'),
+        h('div', { class: 'title-sub' }, 'Reconstruction 4021'),
         menu,
         h('p', { class: 'title-foot' }, ATTRIBUTION),
       ),
@@ -160,7 +156,7 @@ export class Session implements GameScreenHost {
       return;
     }
     const pages = hd.introPages.filter((p) => p.some((l) => l.trim() !== ''));
-    if (pages.length && !(await showPages(hd.title || name, pages, { last: 'Begin' }))) return;
+    if (pages.length && !(await showPages(hd.title || name, pages, { last: 'Begin', prose: true }))) return;
 
     let n = hd.minPlayers;
     if (!hd.playersFixed) {
@@ -330,7 +326,7 @@ export class Session implements GameScreenHost {
   }
 
   async help(): Promise<void> {
-    await showLines('How to play', pre(HELP_TEXT, 'report'));
+    await showLines('How to play', helpElement(), { width: 'min(96vw, 40rem)' });
   }
 
   /* ------------------------------------------------------------ game loop */
@@ -393,9 +389,33 @@ export class Session implements GameScreenHost {
         `Welcome, ${myLord(player)}, Your humble servant awaits your instructions.`,
         `Greetings, ${myLord(player)}, I hope your sleep was pleasant and peaceful.`,
       ][rnd(1, 3) - 1];
-      await showLines(`${empireName(player)}: ${G.year}`, [greet, '', ...empireStatusReport(player)], { ok: 'Continue' });
+      await showLines(`${empireName(player)} · Year ${G.year}`, this.yearReport(player, greet), { ok: 'Continue', width: 'min(96vw, 34rem)' });
     }
     return true;
+  }
+
+  /** The yearly status report (PROLOG.PAS EmpireStatus) as a card. */
+  private yearReport(player: Empire, greeting: string): HTMLElement {
+    const st = empireStatus(player);
+    const ships = h('div', { class: 'nx-stats' });
+    for (let t = fgt; t <= trn; t++) ships.appendChild(stat(cap(ThingNames[t]), String(st.totalShips[t])));
+    return h('div', null,
+      h('p', { class: 'nx-greet' }, greeting),
+      card(
+        h('p', { class: 'nx-sub' }, `The ${st.age}${ordinal(st.age)} year of your reign`),
+        statGrid(
+          stat('Worlds', String(st.totalWorlds)),
+          stat('Population', `${(st.totalPop / 100).toFixed(1)} bn`),
+          stat('Avg. industry', String(st.avrgInd), '', 'Average industrial production per world'),
+          stat('Avg. efficiency', `${st.avrgEff}%`, st.avrgEff < 50 ? 'warn' : ''),
+          stat('Technology', cap(TechN[st.tech])),
+        ),
+      ),
+      section('Technologies mastered at this level'),
+      h('p', { class: 'nx-sub' }, st.newTechs.length ? st.newTechs.map((t) => TechnologyName[t]).join(' · ') : `None yet of the ${TechN[st.tech]} level.`),
+      section('Your forces'),
+      card(ships),
+    );
   }
 
   /** ANACREON.PAS main loop for a game in progress. */
@@ -451,43 +471,22 @@ function describeHeader(hd: ScenarioHeader): string {
   return `${DiffStr[hd.difficulty] ?? ''} · ${players} · ${hd.sizeOfGalaxy}×${hd.sizeOfGalaxy} galaxy, ${hd.noOfPlanets} worlds · ${len}`.replace(/^ · /, '');
 }
 
-const HELP_TEXT = `THE GAME
-You rule a single capital world and its starfleet. Conquer or win over the
-independent worlds around you, develop them, and build an empire before the
-other empires do. Each turn is one year. Give your orders, then choose
-"Next turn"; fleets move and worlds produce between turns.
-
-THE MAP
-Each sector shows three columns:  ►  your fleet · the world or object · ▼ another
-empire's fleet.  White is yours, grey belongs to others, a red "p" is a world
-you have not explored. ░▒▓ are nebulae (the densest cannot be entered), "+" is
-a minefield (SRMs), "#" a construction site. Coordinates are measured from
-your capital.
-  Click a sector      select it (click again to cycle through what is there)
-  Drag / wheel        scroll / zoom          Arrow keys   move the cursor
-  Home                centre on your capital
-
-GIVING ORDERS
-Use the menus (or press the underlined letter: G E W F B M). When a command
-asks "which fleet?" or "where?", click it on the map or type its name or its
-coordinates (for example  3,-2 ). Esc cancels. The Info panel on the right
-has buttons for the usual commands for whatever is selected.
-
-  Fleet > Deploy       launch a new fleet from a world, with ships and cargo
-  Fleet > Transfer     move ships and cargo between a fleet and a world/fleet
-  Fleet > Probe        scout a distant sector (ten probes a year)
-  War > Attack         attack the world or fleet in your fleet's sector
-  Worlds > Designate   choose what a world specialises in
-  Build                starbases, stargates, minefields
-
-PANELS
-  F2 Info   F3 Worlds   F5 Fleets   F7 News   F8 Empires   F9 Names
-
-WORLD TYPES ON THE MAP
-The letter of a world is its designation (C capital, a agricultural,
-i industrial, and so on). Close up on a world to see its class, technology,
-population, efficiency, industry and forces.
-
-SAVING
-The game saves automatically every turn ("Continue" on the title screen).
-Game > Save game keeps named saves and can download a file.`;
+function helpElement(): HTMLElement {
+  const sec = (title: string, ...paras: string[]): HTMLElement[] => [h('h4', { class: 'nx-sec' }, title), ...paras.map((t) => h('p', null, t))];
+  return h('div', { class: 'prose' },
+    ...sec('The game',
+      'You rule one capital world and its starfleet. Take or win over the independent worlds around you, develop them, and build an empire before the other empires do.',
+      'Each turn is one year. Give your orders, then press End turn: fleets move and worlds produce between turns, and the other empires make their moves.'),
+    ...sec('The map',
+      'Discs are worlds, coloured by owner; yours have a white outline and a capital has a ring. Dashed circles with a question mark are worlds nobody has told you about yet. Squares are starbases, diamonds are stargates, arrowheads are fleets (yours on the left of a sector, others on the right). Shaded areas are nebulae; the darkest cannot be entered.',
+      'Drag to move, pinch or use + and − to zoom. Tap anything to select it. Coordinates are measured from your capital.'),
+    ...sec('Giving orders',
+      'Select a world or fleet and its commands appear as buttons. When a command asks where or which, tap it on the map (or type a name or coordinates such as 3,-2). Every command is also listed under More.'),
+    ...sec('First steps',
+      'Select your capital and Deploy fleet: take jumpships and fighters to fight, and jumptransports or transports carrying legions to land on the world. Send it to a nearby world. When it arrives, select the fleet and Attack.',
+      'Send probes (ten a year) to find out what unexplored worlds are before committing a fleet.',
+      'Conquered worlds can be given a designation, which decides what they produce. Watch the ⚠ list for shortages and unrest.'),
+    ...sec('Saving',
+      'The game saves automatically every turn; Continue on the title screen resumes it. Save game under More keeps named saves and can download a file.'),
+  );
+}
