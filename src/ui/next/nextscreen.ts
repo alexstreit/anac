@@ -36,7 +36,6 @@ import { closeUpElement } from '../commands/worlds';
 import { objectActions, objectsAt, worldList, fleetList, newsItems, newsLine, newsTarget, coordText } from '../panels';
 import { NextMap, empireColor } from './nextmap';
 import { renderNewsView, renderEmpiresView, renderNamesView } from './views';
-import { deployFleetSheet } from './deploy';
 
 type View = 'info' | 'worlds' | 'fleets' | 'news' | 'empire' | 'more';
 type SheetState = 'peek' | 'half' | 'full';
@@ -265,11 +264,6 @@ export class NextScreen extends GameScreen {
     this.setSheet('half');
     this.renderTabs();
     return p;
-  }
-
-  protected override async dispatch(cmd: CommandName, p: Resolved): Promise<void> {
-    if (cmd === 'FLaunchCom') return deployFleetSheet(this, p.newName, p.obj2, p.coord);
-    return super.dispatch(cmd, p);
   }
 
   /* ----------------------------------------------------------------- views */
