@@ -1,21 +1,44 @@
-/* Message reader and LAM launch dialogs (src/ui/commands/design.ts). */
-.msg-reader { display: grid; grid-template-columns: minmax(12rem, 18rem) minmax(0, 1fr); gap: 0.75rem; }
-.msg-reader.single { grid-template-columns: minmax(0, 1fr); }
-.msg-list { list-style: none; margin: 0; padding: 0; max-height: 60vh; overflow: auto; border: 1px solid var(--line); }
-.msg-list button {
-  display: flex; justify-content: space-between; gap: 0.75rem; width: 100%; text-align: left;
-  background: none; border: none; border-bottom: 1px dotted var(--line); color: inherit; font: inherit;
-  padding: 0.2rem 0.5rem; cursor: pointer;
+/* Card pickers, ISSP, LAM launch and message sheets (src/ui/commands/design.ts). */
+.ds-pick .dlg-text p, .ds-result p { max-width: none; }
+.ds-pick .dlg-text p:first-child { color: var(--white); }
+.ds-list { display: flex; flex-direction: column; gap: 0.4rem; margin-top: 0.5rem; }
+.ds-card {
+  display: flex; align-items: center; gap: 0.65rem; width: 100%; text-align: left; font: inherit;
+  background: var(--panel-2); border: 1px solid var(--line); color: var(--text); border-radius: var(--radius);
+  padding: 0.65rem 0.75rem; min-height: 3.1rem; cursor: pointer;
 }
-.msg-list button:hover, .msg-list button:focus { background: var(--panel-2); }
-.msg-list button[aria-current='true'] { background: var(--gray); color: var(--black); }
-.msg-list .msg-unread { font-weight: bold; }
-.msg-list .msg-flag { white-space: nowrap; }
-.msg-view { min-width: 0; }
-.msg-head { color: var(--white); margin-bottom: 0.4rem; }
-.msg-text { overflow: auto; max-height: 60vh; min-height: 8em; margin: 0; }
-.lam-count { display: flex; flex-wrap: wrap; gap: 0.5rem; align-items: center; margin-top: 0.5rem; }
-@media (max-width: 40rem) {
-  .msg-reader { grid-template-columns: minmax(0, 1fr); }
-  .msg-list { max-height: 25vh; }
-}
+button.ds-card:hover { border-color: var(--accent); }
+.ds-card.current { box-shadow: inset 3px 0 0 var(--accent); }
+.ds-card.off { cursor: default; background: none; border-style: dashed; }
+.ds-card.off strong { color: var(--text); }
+.ds-main { display: flex; flex-direction: column; gap: 0.15rem; min-width: 0; flex: 1; }
+.ds-main strong { color: var(--white); overflow-wrap: anywhere; }
+.ds-main span { color: var(--dim); font-size: 0.86em; }
+.ds-card.unread .ds-main strong::after { content: ''; }
+.ds-tag { flex: none; align-self: flex-start; border: 1px solid var(--line); border-radius: 999px; padding: 0.1rem 0.55rem; font-size: 0.78em; color: var(--dim); white-space: nowrap; }
+.ds-tag.on { border-color: var(--accent); color: var(--accent); font-weight: 600; }
+
+.ds-result .nx-card { margin: 0; }
+.ds-result .nx-card h3 { font-size: 1rem; margin-bottom: 0.4rem; }
+.ds-result .nx-card p { margin: 0.25rem 0 0; }
+
+.ds-form .nx-sub { margin-bottom: 0.5rem; }
+.ds-form .nx-sec:first-child { margin-top: 0.2rem; }
+.ds-issp-value { min-width: 4.2rem; text-align: center; color: var(--white); font-weight: 700; font-size: 1.05rem; font-variant-numeric: tabular-nums; }
+.ds-form .nx-stepper button:disabled { opacity: 0.4; cursor: default; }
+.ds-form .nx-step-label { min-width: 11rem; }
+.ds-def { margin: 0; color: var(--dim); font-size: 0.9em; }
+
+.ds-chips { display: flex; flex-wrap: wrap; gap: 0.4rem; margin-bottom: 0.5rem; }
+.ds-chip { display: inline-flex; align-items: center; gap: 0.4rem; min-height: 2.75rem; }
+.ds-chip.on { background: var(--panel-2); }
+body.nx-theme textarea.ds-editor { width: 100%; min-height: 9rem; resize: vertical; box-sizing: border-box; line-height: 1.4; font-family: inherit; }
+
+.ds-reader .nx-card { margin-bottom: 0.6rem; }
+.ds-reader .nx-card h3 { font-size: 1rem; }
+.ds-text { margin: 0.7rem 0 0; white-space: pre-wrap; overflow-wrap: anywhere; font-family: inherit; color: var(--text); max-height: 45vh; overflow: auto; min-height: 4em; }
+.ds-nav { margin-bottom: 0; }
+.ds-nav .nx-act { flex: 1; }
+.ds-nav .nx-act:disabled { opacity: 0.4; cursor: default; }
+.ds-form .nx-details { margin-top: 0.7rem; }
+.ds-form .nx-step-row:has(+ .nx-deploy-foot) { border-bottom: none; }

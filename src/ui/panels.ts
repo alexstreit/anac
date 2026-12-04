@@ -1,44 +1,38 @@
 /**
- * The side panels of the game screen: Info (map selection), Worlds, Fleets, News, Empire, Names.
+ * What the list views of the game screen show: which worlds, fleets, news items, empires and names
+ * the player is told about, in which order, and the commands offered for a selected object.
+ * Drawing them is the business of src/ui/next/ (nextscreen.ts, views.ts).
  *
- * Replaces the original's status windows: STAWIND.PAS (F3 worlds status), FLTWIND.PAS (F5 fleets),
- * NWSWIND.PAS (F7 news), EMPWIND.PAS (F8 empires) and NMSWIND.PAS (F9 names). WHAT each window
- * lists, in which order, and how much of a foreign world or fleet is revealed are game rules:
- * the Initialize*DataArray procedures and the masking of the status-line procedures of
- * INTRFACE.PAS (GetWorldStatus, GetMilitaryStatus, GetFleetPositionStatus, GetFleetStatusLine,
- * GetEmpireStatusLine) are reproduced here column by column.
+ * Replaces the data side of the original's status windows: STAWIND.PAS (F3 worlds status),
+ * FLTWIND.PAS (F5 fleets), NWSWIND.PAS (F7 news), EMPWIND.PAS (F8 empires) and NMSWIND.PAS
+ * (F9 names). WHAT each window lists, in which order, and how much of a foreign empire is revealed
+ * are game rules: the Initialize*DataArray procedures and GetEmpireStatusLine of INTRFACE.PAS are
+ * reproduced here.
  *
  * Based in part on Anacreon: Reconstruction 4021,
  * copyright (c) 1988-2003 George Moromisato. All rights reserved.
  */
-import './panels.css';
 import type { CommandName, CommandParams, UIContext } from './ctx';
-import { h } from './dom';
-import { closeUpElement } from './commands/worlds';
+import { renderEmpiresView, renderNamesView, renderNewsView } from './next/views';
 import { G } from '../engine/state';
 import {
   Empire, IDNumber, Location, NameRecord, NewsRecord, XYCoord,
-  EmptyQuadrant, Limbo, MaxNoOfFleets, MaxNoOfStarbases, id, loc,
+  EmptyQuadrant, Limbo, MaxNoOfFleets, MaxNoOfStarbases, id,
   Empire1, Empire8,
-  LAM, ion, fgt, jtn, ssp, trn, men, nnj, amb, tri, cmm, frt, cmp, ter,
-  CheInd, MinInd, SupInd, TriInd, AmbAddict, CapTyp, TerTyp, ArtCls, TerCls, WrpTchLvl,
-  FReady, FInTrans, NoNeb, Nebula, DarkNebula, DenseNebula,
+  LAM, fgt, ssp, trn, tri, cmm, frt, cmp, ter,
+  CapTyp, TerTyp, ArtCls, TerCls, WrpTchLvl,
   Void, Con, Pln, Base, Gate, Flt, DestFlt,
 } from '../engine/types';
 import { round } from '../engine/int';
-import { hiLo, inGalaxy, sameID, sameXY, totalProd, yesNo } from '../engine/misc';
+import { inGalaxy, sameID, sameXY, totalProd } from '../engine/misc';
+import { TechDev, TechnologyName } from '../engine/datacnst';
 import {
-  ClassStr, NormalISSP, TechDev, TechN, TechStr, TechnologyName, ThingNames, TypeName, TypeStr,
-} from '../engine/datacnst';
-import {
-  LongFormat, ShortFormat,
-  empireActive, empireAge, empireName, getBaseType, getCapital, getCargo, getClass, getConstrTimeLeft,
-  getConstrType, getCoord, getCoordName, getDefns, getEfficiency, getEmpireTechnology, getFleetName,
-  getFleets, getGateType, getISSP, getName, getNebula, getObject, getPopulation, getRevIndex, getShips,
-  getShipsKnown, getSpecial, getStatus, getTech, getType, known, objectName, relativeX, relativeY,
-  scouted,
+  LongFormat,
+  empireActive, empireAge, getBaseType, getCapital, getCargo, getClass, getCoord, getCoordName, getDefns,
+  getEfficiency, getEmpireTechnology, getFleetName, getFleets, getName, getObject, getPopulation, getShips,
+  getStatus, getTech, getType, known, relativeX, relativeY, scouted,
 } from '../engine/primintr';
-import { estimatedDateOfArrival, estimatedRange, getEmpireStatus, getNewsLine } from '../engine/intrface';
+import { getEmpireStatus, getNewsLine } from '../engine/intrface';
 import { fleetNextStatement } from '../engine/orders';
 import { ConsLack, Lack, LocalNews, getNewsList } from '../engine/news';
 
@@ -64,7 +58,7 @@ function safe<T>(f: () => T, fallback: T): T {
 }
 
 /** Pascal `Str(n/divisor:w:1)` without the padding (rounds halves away from zero; n >= 0). */
-function tenths(n: number, divisor: number): string {
+export function tenths(n: number, divisor: number): string {
   const t = Math.floor((n * 10) / divisor + 0.5);
   return `${Math.floor(t / 10)}.${t % 10}`;
 }
@@ -300,7 +294,155 @@ export function newsTarget(player: Empire, where: Location): { xy: XYCoord; id: 
   return { xy: pos, id: target };
 }
 
-@@MID@@
+/* ================================================================== EMPIRE */
+
+/** One line of the empire window: what `player` is told about an empire. */
+export interface EmpireReport {
+  emp: Empire;
+  own: boolean;
+  capital: IDNumber;
+  /** Technology level of the capital. */
+  capTech: number;
+  /** Planets and starbases. */
+  planets: number;
+  /** Ship yard industry, in tenths. */
+  sInd: number;
+  /** Population in 10 millions. */
+  totalPop: number;
+  /** Ships by type (fgt..trn), or null when the strengths are not reported ('----'). */
+  ships: number[] | null;
+}
+
+/**
+ * EMPWIND.PAS DrawEmpireWindow + INTRFACE.PAS GetEmpireStatusLine: the player's own empire first,
+ * then every other active empire whose capital the player KNOWS; ship strengths are reported only
+ * when that capital is SCOUTED. An empire whose report cannot be read is listed as `null` data.
+ */
+export function empireReports(player: Empire): (EmpireReport | { emp: Empire; failed: true })[] {
+  const out: (EmpireReport | { emp: Empire; failed: true })[] = [];
+  const line = (emp: Empire, full: boolean): void => {
+    try {
+      const capital = getCapital(emp);
+      const s = getEmpireStatus(emp);
+      const ships: number[] = [];
+      for (let shpI = fgt; shpI <= trn; shpI++) ships[shpI] = s.totalShips[shpI];
+      out.push({
+        emp, own: emp === player, capital, capTech: getTech(capital), planets: s.planets, sInd: s.sInd, totalPop: s.totalPop,
+        ships: full ? ships : null,
+      });
+    } catch (e) {
+      console.error(e);
+      out.push({ emp, failed: true });
+    }
+  };
+  line(player, true);
+  for (let empI = Empire1; empI <= Empire8; empI++) {
+    const show = safe(() => {
+      if (!empireActive(empI)) return null;
+      const capID = getCapital(empI);
+      if (known(player, capID) && empI !== player) return scouted(player, capID);
+      return null;
+    }, null);
+    if (show !== null) line(empI, show);
+  }
+  return out;
+}
+
+/** The figures of PROLOG.PAS SetUpPlayer.EmpireStatus, the player's yearly summary. */
+export interface OwnEmpireStatus {
+  /** Years on the throne, counting this one, and its ordinal suffix ('st', 'nd', …). */
+  age: number;
+  ageSuffix: string;
+  worlds: number;
+  /** Population in 10 millions. */
+  totalPop: number;
+  avrgInd: number;
+  avrgEff: number;
+  tech: number;
+  /** Technologies of the empire's own level, and those of earlier levels. */
+  mastered: string[];
+  older: string[];
+  /** Ships by type (fgt..trn) on worlds, bases and active fleets. */
+  ships: number[];
+}
+
+/** PROLOG.PAS SetUpPlayer.EmpireStatus: the player's own summary, as figures. */
+export function ownEmpireStatus(player: Empire): OwnEmpireStatus {
+  let totalWorlds = 0;
+  let totalPop = 0;
+  let totalEff = 0;
+  let totalInd = 0;
+  const totalShips: number[] = [];
+  for (let shpI = fgt; shpI <= trn; shpI++) totalShips[shpI] = 0;
+
+  // add up totals
+  const addWorld = (idn: IDNumber): void => {
+    totalWorlds = totalWorlds + 1;
+    totalPop = totalPop + getPopulation(idn);
+    totalEff = totalEff + getEfficiency(idn);
+    totalInd = totalInd + totalProd(getPopulation(idn), getTech(idn));
+    const ships = getShips(idn);
+    for (let shpI = fgt; shpI <= trn; shpI++) totalShips[shpI] += ships[shpI];
+  };
+  for (let i = 1; i <= G.noOfPlanets; i++) if (G.setOfPlanetsOf[player].has(i)) addWorld(id(Pln, i));
+  for (let i = 1; i <= MaxNoOfStarbases; i++) if (G.setOfStarbasesOf[player].has(i)) addWorld(id(Base, i));
+  for (let i = 1; i <= MaxNoOfFleets; i++) {
+    if (G.setOfFleetsOf[player].has(i) && G.setOfActiveFleets.has(i)) {
+      const ships = getShips(id(Flt, i));
+      for (let shpI = fgt; shpI <= trn; shpI++) totalShips[shpI] += ships[shpI];
+    }
+  }
+
+  // get other data
+  const { tech, techSet } = getEmpireTechnology(player);
+  let avrgEff = 0;
+  let avrgInd = 0;
+  if (totalWorlds > 0) {
+    avrgEff = round(totalEff / totalWorlds);
+    avrgInd = round(totalInd / totalWorlds);
+  }
+  const age = empireAge(player) + 1;
+
+  // PORT-GUARD: the original indexes TechDev[Pred(Tech)], which is out of range at pre-tech level.
+  const below = tech > 0 ? TechDev[tech - 1] : new Set<number>();
+  const mastered: string[] = [];
+  const older: string[] = [];
+  for (let tchI = LAM; tchI <= ter; tchI++) {
+    if (!techSet.has(tchI)) continue;
+    if (below.has(tchI)) older.push(TechnologyName[tchI]);
+    else mastered.push(TechnologyName[tchI]);
+  }
+  return {
+    age, ageSuffix: ordinalString(age), worlds: totalWorlds, totalPop, avrgInd, avrgEff, tech, mastered, older, ships: totalShips,
+  };
+}
+
+/* =================================================================== NAMES */
+
+/**
+ * NMSWIND.PAS InitNamesDataArray: the names of fleets first, then every other name, each pass in
+ * list order.
+ */
+export function nameList(player: Empire): NameRecord[] {
+  const names = G.universe.empireData[player].names.filter((n) => n.name !== '');
+  return [...names.filter((n) => n.coord.id.objTyp === Flt), ...names.filter((n) => n.coord.id.objTyp !== Flt)];
+}
+
+/** NMSWIND.PAS GetNameLine: what the name refers to. */
+export function nameRefersTo(player: Empire, n: NameRecord): string {
+  if (n.coord.id.objTyp === Flt) return getFleetName(player, n.coord.id);
+  if (n.coord.id.objTyp === DestFlt) return '(destroyed)';
+  return getCoordName(n.coord.xy);
+}
+
+/** What selecting a name shows: the fleet, or the sector (and the known object in it). */
+export function nameTarget(player: Empire, n: NameRecord): { xy: XYCoord; id: IDNumber } | null {
+  const t = n.coord.id.objTyp;
+  if (t === DestFlt) return null;
+  if (t === Flt) return G.setOfActiveFleets.has(n.coord.id.index) ? { xy: getCoord(n.coord.id), id: n.coord.id } : null;
+  return newsTarget(player, n.coord);
+}
+
 /* ==================================================================== INFO */
 
 export interface Action {
@@ -407,4 +549,19 @@ export function objectActions(player: Empire, obj: IDNumber): Action[] {
 
 /* ================================================================== panels */
 
-@@PANELS@@
+/**
+ * The list views the shell asks for by id. They are drawn by src/ui/next/views.ts; the map
+ * selection, worlds and fleets views are part of the shell itself (src/ui/next/nextscreen.ts).
+ */
+export const panels: PanelDef[] = [
+  {
+    id: 'news', title: 'News', key: 'F7',
+    badge: (ui) => {
+      const n = safe(() => getNewsList(ui.player).length, 0);
+      return n > 0 ? String(n) : '';
+    },
+    render: (ui, el) => renderNewsView(ui, el),
+  },
+  { id: 'empire', title: 'Empire', key: 'F8', render: (ui, el) => renderEmpiresView(ui, el) },
+  { id: 'names', title: 'Names', key: 'F9', render: (ui, el) => renderNamesView(ui, el) },
+];

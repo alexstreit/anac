@@ -1,60 +1,63 @@
 /**
  * Fleet commands: deploy, abort/join, destination, transfer, refuel, probes, SRM sweeping, orders.
  *
- * Translated from FLTCOMM.PAS (the rules) with a redesigned interaction (dialogs).
+ * Translated from FLTCOMM.PAS (the rules) with a redesigned interaction (phone-first forms).
+ * The ship/cargo distribution form is in ./fleet-dist.ts.
  * Based in part on Anacreon: Reconstruction 4021,
  * copyright (c) 1988-2003 George Moromisato. All rights reserved.
  */
 import './fleet.css';
-import { h, clear } from '../dom';
-import { choose, confirm, editLines, openDialog } from '../dialogs';
+import { h } from '../dom';
+import { confirm, editLines, openDialog, openDialogHandle, type DialogHandle } from '../dialogs';
 import type { UIContext } from '../ctx';
 import {
-  CargoArray, Empire, IDNumber, OrderStructure, ResourceTypes, Resources, ShipArray, XYCoord,
-  Base, EmptyQuadrant, Flt, Indep, Limbo, MaxInt, MaxNoOfFleets, Pln, SRM,
-  fgt, jmp, jtn, men, pen, ssp, tri, trn,
+  CargoArray, Empire, IDNumber, OrderStructure, ShipArray, XYCoord,
+  Base, EmptyQuadrant, Flt, Indep, Limbo, MaxNoOfFleets, Pln,
+  fgt, tri, trn,
   id, loc, newResArray,
 } from '../../engine/types';
-import { lesserInt, round, trunc } from '../../engine/int';
-import { fleetCargoSpace, fuelCapacity, noShips, sameID, thgLmt } from '../../engine/misc';
-import { CargoSpace, FuelPerTon, ThingNames, TrnAdj } from '../../engine/datacnst';
+import { lesserInt, trunc } from '../../engine/int';
+import { distance, fuelCapacity, fuelConsumption, noShips, sameID, sameXY } from '../../engine/misc';
+import { FuelPerTon } from '../../engine/datacnst';
 import {
   LongFormat, ShortFormat,
-  addName, empireName, enemyMine, getCargo, getCoord, getEmpireTechnology, getFleetFuel, getFleets, getName,
+  addName, empireName, enemyMine, getCargo, getCoord, getFleetFuel, getFleets, getLocation, getName,
   getObject, getProbe, getShips, getStatus, getTrillum, launchProbe, myLord, objectName, putMine, scouted,
 } from '../../engine/primintr';
-import { balanceFleet } from '../../engine/intrface';
+import { estimatedDateOfArrival } from '../../engine/intrface';
 import { clrMineScout } from '../../engine/galaxy';
-import { addNews, SRMClear, Trns2, TrnsShp } from '../../engine/news';
+import { addNews, SRMClear } from '../../engine/news';
 import {
-  abortFleet, changeCompositionOfFleet, deployFleet, destroyFleet, refuelFleet, setFleetDestination,
+  abortFleet, changeCompositionOfFleet, deployFleet, destroyFleet, getFleetDestination, refuelFleet, setFleetDestination,
 } from '../../engine/fleet';
 import {
   BadCommandOER, BadDestOER, BadResourceOER, BadTransferOER, NoOER,
   compileOrders, deCompileOrders, disposeOrders, fleetNextStatement, getFleetCode, initializeOrders,
   numberOfCommands, setFleetCode, setFleetNextStatement,
 } from '../../engine/orders';
+import { cap, meter, ownerChip, stat, statGrid, stepperRow, stickyFoot } from '../next/kit';
+import { empireColor } from '../next/nextmap';
+import { PlainNames, fuelText, inputNewDistribution, plural } from './fleet-dist';
 
 /* ------------------------------------------------------------------ GetGround */
 
 /**
  * Pascal GetGround: a menu of what the fleet can exchange with in its sector — the scouted fleets
  * there (only the player's when `playerOnly`; the fleet itself only when `includeFleet`), then the
- * world/starbase (only the player's when `playerOnly`). Resolves null when cancelled (Exit).
+ * world/starbase (only the player's when `playerOnly`). Shown as a list of cards; resolves null
+ * when cancelled (Exit).
  */
 async function getGround(
   ui: UIContext, fltID: IDNumber, playerOnly: boolean, includeFleet: boolean, comName: string, promptLine: string,
+  detail?: (ground: IDNumber) => string,
 ): Promise<IDNumber | null> {
   const player = ui.player;
   const xyc = getCoord(fltID);
   const potentialGround: IDNumber[] = [];
-  const items: { label: string; detail: string }[] = [];
+  const empires: Empire[] = [];
   const addGround = (ground: IDNumber, emp: Empire): void => {
     potentialGround.push(ground);
-    items.push({
-      label: objectName(player, ground, LongFormat),
-      detail: '(' + empireName(emp) + ')' + (sameID(ground, fltID) ? ' this fleet' : ''),
-    });
+    empires.push(emp);
   };
 
   const fleets = new Set(getFleets(xyc));
@@ -82,409 +85,45 @@ async function getGround(
     return null;
   }
 
-  const choice = await choose(comName, items, { intro: promptLine });
-  return choice === null ? null : potentialGround[choice];
-}
-
-/* ------------------------------------------------------- InputNewDistribution */
-
-/** Column titles of the original's distribution screen. */
-const ShortNames: Record<number, string> = {
-  [fgt]: 'fgt', [fgt + 1]: 'hk', [jmp]: 'jmp', [jtn]: 'jtn', [pen]: 'pen', [ssp]: 'str', [trn]: 'trn',
-  [men]: 'men', [men + 1]: 'ninj', [men + 2]: 'amb', [men + 3]: 'che', [men + 4]: 'met', [men + 5]: 'sup', [tri]: 'tri',
-};
-
-function capitalise(s: string): string {
-  return s.length ? s[0].toUpperCase() + s.substring(1) : s;
-}
-
-interface DistributionOptions {
-  title: string;
-  /** The original's headline, e.g. "X ready for transfer with Y". */
-  intro: string;
-  ok: string;
-  /** Column captions. */
-  groundCaption: string;
-  fleetCaption: string;
-}
-
-/**
- * Pascal InputNewDistribution: the ship/cargo split between "the ground" (a world, starbase or
- * another fleet) and the fleet.
- *
- * The four arrays are IN/OUT: when the player confirms they are MUTATED IN PLACE to the new
- * distribution, the news for a foreign ground is sent, and true is returned. When the player
- * cancels, nothing is changed and false is returned (the original had no cancel here: <Esc>
- * ended the transfer and applied it).
- *
- * The three original operations are kept, with their exact arithmetic:
- *  - typing an amount  = GetChange (+n ground→fleet, -n fleet→ground);
- *  - "all" / Up arrow  = FillFleet;
- *  - "none"/ Down arrow = EmptyFleet.
- */
-async function inputNewDistribution(
-  ui: UIContext, grndID: IDNumber, groundStatus: Empire,
-  grnShIO: ShipArray, grnCrIO: CargoArray, fltShIO: ShipArray, fltCrIO: CargoArray,
-  opts: DistributionOptions,
-): Promise<boolean> {
-  const player = ui.player;
-  const ownGround = groundStatus === player;
-  const grnSh = grnShIO.slice();
-  const grnCr = grnCrIO.slice();
-  const fltSh = fltShIO.slice();
-  const fltCr = fltCrIO.slice();
-  /** ResTrans: ARRAY [fgt..tri] OF Integer — net amount moved from ground to fleet. */
-  const resTrans = newResArray();
-
-  const getCurrentValue = (thgI: ResourceTypes, sh: ShipArray, cr: CargoArray): Resources =>
-    thgI <= trn ? sh[thgI] : cr[thgI];
-  const setCurrentValue = (thgI: ResourceTypes, sh: ShipArray, cr: CargoArray, value: Resources): void => {
-    if (thgI <= trn) sh[thgI] = value;
-    else cr[thgI] = value;
-  };
-
-  /* ---- rows: what either side has, or what the empire's technology allows ---- */
-  const techSet = getEmpireTechnology(player).techSet;
-  const rowTypes: ResourceTypes[] = [];
-  for (let thgI = fgt; thgI <= tri; thgI++) {
-    const inFlt = getCurrentValue(thgI, fltSh, fltCr);
-    const onGrn = ownGround ? getCurrentValue(thgI, grnSh, grnCr) : 0;
-    if (inFlt > 0 || onGrn > 0 || techSet.has(thgI)) rowTypes.push(thgI);
-  }
-
-  /* ---- elements ---- */
-  const errEl = h('div', { class: 'dlg-error', role: 'alert' });
-  const fltSpaceEl = h('dd');
-  const grnSpaceEl = h('dd');
-  const inputs = new Map<ResourceTypes, HTMLInputElement>();
-  const groundCells = new Map<ResourceTypes, HTMLElement>();
-  const rowEls = new Map<ResourceTypes, HTMLElement>();
-  const quickBtns = new Map<ResourceTypes, HTMLButtonElement[]>();
-
-  const writeError = (line: string): void => {
-    errEl.textContent = line;
-  };
-
-  /** UpdateDisplay. `keep` is an input the player is typing in (its text is left alone). */
-  const updateDisplay = (keep?: HTMLInputElement): void => {
-    for (const thgI of rowTypes) {
-      const inFlt = getCurrentValue(thgI, fltSh, fltCr);
-      const onGrn = getCurrentValue(thgI, grnSh, grnCr);
-      const inp = inputs.get(thgI)!;
-      if (inp !== keep) {
-        inp.value = String(inFlt);
-        inp.removeAttribute('aria-invalid');
-      }
-      groundCells.get(thgI)!.textContent = ownGround ? String(onGrn) : '????';
-      // Nothing can be moved in a row where neither side (that the player may take from) has any.
-      const inert = inFlt === 0 && (!ownGround || onGrn === 0);
-      rowEls.get(thgI)!.classList.toggle('inert', inert);
-      if (inp !== keep) inp.disabled = inert;
-      for (const b of quickBtns.get(thgI)!) b.disabled = inert;
-    }
-
-    const fltCargoSpace = fleetCargoSpace(fltSh, fltCr);
-    fltSpaceEl.textContent = fltCargoSpace + (fltCargoSpace < 0 ? '  (not enough transports)' : '');
-    fltSpaceEl.classList.toggle('bad', fltCargoSpace < 0);
-    if (grndID.objTyp === Flt && ownGround) {
-      const grnCargoSpace = fleetCargoSpace(grnSh, grnCr);
-      grnSpaceEl.textContent = grnCargoSpace + (grnCargoSpace < 0 ? '  (not enough transports)' : '');
-      grnSpaceEl.classList.toggle('bad', grnCargoSpace < 0);
-    }
-  };
-
-  /**
-   * GetChange: move `trns` of `point` from the ground to the fleet (negative: fleet to ground).
-   * Returns the original's error line, or null when the transfer was made.
-   */
-  const getChange = (point: ResourceTypes, trns: number): string | null => {
-    const amountOnGrn = getCurrentValue(point, grnSh, grnCr);
-    const amountInFlt = getCurrentValue(point, fltSh, fltCr);
-    if (!Number.isFinite(trns) || Math.abs(trns) > 9999) {
-      return 'Please, ' + myLord(player) + ', numbers from -9999 to 9999.';
-    } else if (trns <= 0) {
-      if (Math.abs(trns) > amountInFlt) return 'Not enough ' + ThingNames[point] + ' in fleet.';
-    } else {
-      if (!ownGround) return 'This is not ' + empireName(player) + ' territory.';
-      else if (trns > amountOnGrn) return 'Not enough ' + ThingNames[point] + ' on ground.';
-    }
-    // PASCAL-BUG: ThgLmt silently destroys whatever would take either side above 9999.
-    setCurrentValue(point, fltSh, fltCr, thgLmt(amountInFlt + trns));
-    setCurrentValue(point, grnSh, grnCr, thgLmt(amountOnGrn - trns));
-    resTrans[point] = resTrans[point] + trns;
-    return null;
-  };
-
-  /**
-   * FillFleet. Non-transport ships: all are transferred. Transports: all if the fleet's cargo
-   * already fits, else only enough to carry it. Cargo: as much as fits in the free transports
-   * (all of it if the transports are already full).
-   */
-  const fillFleet = (point: ResourceTypes): void => {
-    const cargoSpaceAvail = fleetCargoSpace(fltSh, fltCr);
-    let amountToMove = 0;
-    const amountOnGrn = getCurrentValue(point, grnSh, grnCr);
-    const amountInFlt = getCurrentValue(point, fltSh, fltCr);
-
-    writeError('');
-    if (!ownGround) writeError('This is not ' + empireName(player) + ' territory.');
-    else if ((point >= fgt && point <= jmp) || point === pen || point === ssp) amountToMove = amountOnGrn;
-    else if (point === jtn || point === trn) {
-      if (cargoSpaceAvail >= 0) amountToMove = amountOnGrn;
-      else amountToMove = lesserInt(amountOnGrn, round(-cargoSpaceAvail / TrnAdj[point]));
-    } else if (cargoSpaceAvail > 0) amountToMove = lesserInt(cargoSpaceAvail * CargoSpace[point], amountOnGrn);
-    else amountToMove = amountOnGrn;
-
-    if (amountInFlt + amountToMove > 9999) amountToMove = 9999 - amountInFlt;
-
-    setCurrentValue(point, fltSh, fltCr, thgLmt(amountInFlt + amountToMove));
-    setCurrentValue(point, grnSh, grnCr, thgLmt(amountOnGrn - amountToMove));
-    resTrans[point] = resTrans[point] + amountToMove;
-  };
-
-  /** EmptyFleet. Ships, or anything onto a world/base: all. Cargo into a fleet: what its transports can take. */
-  const emptyFleet = (point: ResourceTypes): void => {
-    const cargoSpaceAvail = fleetCargoSpace(grnSh, grnCr);
-    const amountOnGrn = getCurrentValue(point, grnSh, grnCr);
-    const amountInFlt = getCurrentValue(point, fltSh, fltCr);
-    let amountToMove = 0;
-
-    writeError('');
-    if ((point >= fgt && point <= trn) || grndID.objTyp !== Flt) amountToMove = amountInFlt;
-    else if (cargoSpaceAvail > 0) amountToMove = lesserInt(cargoSpaceAvail * CargoSpace[point], amountInFlt);
-
-    if (amountOnGrn + amountToMove > 9999) amountToMove = 9999 - amountOnGrn;
-
-    setCurrentValue(point, fltSh, fltCr, thgLmt(amountInFlt - amountToMove));
-    setCurrentValue(point, grnSh, grnCr, thgLmt(amountOnGrn + amountToMove));
-    // PASCAL-BUG: the amount is ADDED to ResTrans although it moves from the fleet to the ground,
-    // so things left on foreign ground this way are not reported to its owner (see the news below).
-    resTrans[point] = resTrans[point] + amountToMove;
-  };
-
-  /** "Half": leave half of what both sides hold together (of the fleet's own, on foreign ground) in the fleet. */
-  const halfFleet = (point: ResourceTypes): void => {
-    const amountInFlt = getCurrentValue(point, fltSh, fltCr);
-    const total = amountInFlt + (ownGround ? getCurrentValue(point, grnSh, grnCr) : 0);
-    writeError(getChange(point, lesserInt(trunc(total / 2), 9999) - amountInFlt) ?? '');
-  };
-
-  /** The amounts of the row whose field has the focus, as they were before the player began typing. */
-  let snap: { point: ResourceTypes; inFlt: number; onGrn: number; trans: number } | null = null;
-  const takeSnap = (point: ResourceTypes): void => {
-    snap = {
-      point,
-      inFlt: getCurrentValue(point, fltSh, fltCr),
-      onGrn: getCurrentValue(point, grnSh, grnCr),
-      trans: resTrans[point],
-    };
-  };
-
-  /**
-   * Apply what is typed in a row's field. A plain number is the new amount in the fleet; "+n" / "-n"
-   * is the original's relative transfer and is only applied when `commit` (Enter, leaving the
-   * field, or OK). Returns false when the text is not (yet) applied.
-   */
-  const applyTyped = (point: ResourceTypes, commit: boolean): boolean => {
-    const inp = inputs.get(point)!;
-    const text = inp.value.trim();
-    // Typing is one transfer from the amounts the row had when the field was entered, however
-    // many keystrokes it takes: go back to them first.
-    if (snap !== null && snap.point === point) {
-      setCurrentValue(point, fltSh, fltCr, snap.inFlt);
-      setCurrentValue(point, grnSh, grnCr, snap.onGrn);
-      resTrans[point] = snap.trans;
-    }
-    const amountInFlt = getCurrentValue(point, fltSh, fltCr);
-    let error: string | null = null;
-    if (text === '') {
-      // Empty line: no transfer.
-      if (!commit) return false;
-    } else if (/^[+-]\d+$/.test(text)) {
-      if (!commit) return false;
-      error = getChange(point, Number(text));
-    } else if (/^\d+$/.test(text)) {
-      const value = Number(text);
-      // PORT-GUARD: an amount above 9999 cannot be held; refuse it rather than let ThgLmt destroy the surplus.
-      if (value > 9999) error = 'Please, ' + myLord(player) + ', numbers from -9999 to 9999.';
-      else if (value !== amountInFlt) error = getChange(point, value - amountInFlt);
-    } else {
-      error = 'Please, ' + myLord(player) + ', numbers from -9999 to 9999.';
-    }
-    writeError(error ?? '');
-    if (error !== null) {
-      inp.setAttribute('aria-invalid', 'true');
-      updateDisplay(inp);
-      return false;
-    }
-    if (commit) takeSnap(point);
-    updateDisplay(commit ? undefined : inp);
-    return true;
-  };
-
-  const pending = (point: ResourceTypes): boolean => {
-    const inp = inputs.get(point)!;
-    return !inp.disabled && inp.value.trim() !== String(getCurrentValue(point, fltSh, fltCr));
-  };
-
-  /* ---- table ---- */
-  const tbody = h('tbody');
-  const addSection = (title: string): void => {
-    tbody.appendChild(h('tr', null, h('th', { class: 'section', colSpan: 5, scope: 'colgroup' }, title)));
-  };
-  let lastWasShip: boolean | null = null;
-  for (const thgI of rowTypes) {
-    const isShip = thgI <= trn;
-    if (lastWasShip !== isShip) addSection(isShip ? 'Ships' : 'Cargo');
-    lastWasShip = isShip;
-
-    const name = ThingNames[thgI];
-    const inp = h('input', {
-      type: 'text', inputMode: 'numeric', class: 'num-input', maxLength: 6, autocomplete: 'off',
-      'aria-label': capitalise(name) + ' in the fleet',
-      title: 'Amount in the fleet; +n / -n transfers n from / to the ground. Up: all, Down: none.',
-      onfocus: () => takeSnap(thgI),
-      oninput: () => { applyTyped(thgI, false); },
-      onchange: () => { applyTyped(thgI, true); },
-      onblur: () => { snap = null; updateDisplay(); },
-      onkeydown: (ev: KeyboardEvent) => {
-        if (ev.key === 'ArrowUp') {
-          ev.preventDefault();
-          fillFleet(thgI);
-          takeSnap(thgI);
-          updateDisplay();
-          inp.select();
-        } else if (ev.key === 'ArrowDown') {
-          ev.preventDefault();
-          emptyFleet(thgI);
-          takeSnap(thgI);
-          updateDisplay();
-          inp.select();
-        } else if (ev.key === 'Enter' && pending(thgI)) {
-          // Enter on an unapplied entry applies it (the dialog stays open).
-          ev.preventDefault();
-          ev.stopPropagation();
-          applyTyped(thgI, true);
-          inp.select();
-        }
-      },
-    });
-    inputs.set(thgI, inp);
-    const grnCell = h('td', { class: 'num' });
-    groundCells.set(thgI, grnCell);
-    const mk = (label: string, title: string, act: () => void): HTMLButtonElement =>
-      h('button', {
-        type: 'button', class: 'mini', title, 'aria-label': title,
-        onclick: () => { act(); snap = null; updateDisplay(); },
-      }, label);
-    const btns = [
-      mk('none', 'Unload ' + name + ' from the fleet', () => emptyFleet(thgI)),
-      mk('½', 'Put half of the ' + name + ' in the fleet', () => halfFleet(thgI)),
-      mk('all', isShip ? 'Put all ' + name + ' in the fleet' : 'Load as many ' + name + ' as the transports can carry', () => fillFleet(thgI)),
-    ];
-    quickBtns.set(thgI, btns);
-    const capacity = isShip
-      ? (TrnAdj[thgI] > 0 ? 'carries ' + TrnAdj[thgI] : '')
-      : CargoSpace[thgI] + ' per transport';
-    const tr = h('tr', null,
-      h('th', { scope: 'row' }, capitalise(name), h('span', { class: 'abbr' }, ShortNames[thgI] ?? '')),
-      grnCell,
-      h('td', { class: 'num' }, inp),
-      h('td', null, h('span', { class: 'quick' }, btns)),
-      h('td', { class: 'dim' }, capacity),
-    );
-    rowEls.set(thgI, tr);
-    tbody.appendChild(tr);
-  }
-
-  const tableEl = h('table', { class: 'grid dist-table' },
-    h('thead', null, h('tr', null,
-      h('th', { scope: 'col' }, 'Ship / cargo'),
-      h('th', { scope: 'col', class: 'num' }, opts.groundCaption),
-      h('th', { scope: 'col', class: 'num' }, opts.fleetCaption),
-      h('th', { scope: 'col' }, 'Quick'),
-      h('th', { scope: 'col' }, 'Transport capacity'),
-    )),
-    tbody,
-  );
-
-  const foot = h('dl', { class: 'dist-foot' },
-    h('dt', null, 'Cargo space left in ' + opts.fleetCaption + ' (transports):'), fltSpaceEl,
-  );
-  if (grndID.objTyp === Flt && ownGround) {
-    foot.appendChild(h('dt', null, 'Cargo space left in ' + opts.groundCaption + ' (transports):'));
-    foot.appendChild(grnSpaceEl);
-  }
-
-  const body = h('div', null,
-    h('div', { class: 'dlg-text' }, h('p', null, opts.intro)),
-    rowTypes.length
-      ? h('div', { class: 'dist-scroll' }, tableEl)
-      : h('p', { class: 'dim' }, 'There is nothing to transfer.'),
-    foot,
-    errEl,
-    h('p', { class: 'dist-help' },
-      'Type the amount the fleet should hold, or +### to transfer from ground to fleet and -### to transfer ' +
-      'from fleet to ground. ' + (ownGround ? '' : 'What ' + opts.groundCaption + ' holds is not known; nothing can be taken from it. ')),
-  );
-  updateDisplay();
-
-  const firstInput = rowTypes.map((t) => inputs.get(t)!).find((i) => !i.disabled);
-  const result = await openDialog<'ok' | 'cancel'>({
-    title: opts.title,
-    body,
-    width: 'min(96vw, 50rem)',
-    focus: firstInput,
-    buttons: [
-      {
-        label: opts.ok,
-        kind: 'primary',
-        action: () => {
-          // apply whatever is still only typed
-          for (const thgI of rowTypes) {
-            if (pending(thgI) && !applyTyped(thgI, true)) {
-              inputs.get(thgI)!.focus();
-              return undefined;
-            }
-          }
-          updateDisplay();
-          if (fleetCargoSpace(fltSh, fltCr) < 0) {
-            writeError("There aren't enough transports in the fleet.");
-            return undefined;
-          } else if (grndID.objTyp === Flt && fleetCargoSpace(grnSh, grnCr) < 0) {
-            if (!ownGround) balanceFleet(grnSh, grnCr);
-            else {
-              writeError("There aren't enough transports left in the fleet.");
-              return undefined;
-            }
-          }
-          return 'ok';
-        },
-      },
-      { label: 'Cancel', kind: 'cancel', action: () => 'cancel' },
-    ],
+  let handle: DialogHandle<number> | null = null;
+  const cards = potentialGround.map((ground, i) => {
+    const emp = empires[i];
+    const what = sameID(ground, fltID) ? 'This fleet itself'
+      : ground.objTyp === Flt ? 'Fleet in this sector'
+        : ground.objTyp === Base ? 'Starbase in this sector' : 'World in this sector';
+    const extra = detail ? detail(ground) : '';
+    return h('button', {
+      type: 'button', class: 'nx-row fl-ground' + (emp === player ? ' own' : ''),
+      onclick: () => handle?.close(i),
+    },
+      h('i', { class: 'nx-dot', style: { background: empireColor(emp) }, 'aria-hidden': 'true' }),
+      h('span', { class: 'nx-row-main' },
+        h('strong', null, cap(objectName(player, ground, LongFormat))),
+        h('span', null, what + (extra ? ' · ' + extra : ''))),
+      h('span', { class: 'nx-row-right' }, ownerChip(emp, player)));
   });
-  if (result !== 'ok') return false;
+  handle = openDialogHandle<number>({
+    title: comName,
+    body: h('div', null, h('p', { class: 'fl-intro' }, promptLine), h('div', { class: 'fl-grounds' }, cards)),
+    width: 'min(96vw, 30rem)',
+    focus: cards[0],
+    buttons: [{ label: 'Cancel', kind: 'cancel', action: () => -1 }],
+  });
+  const choice = await handle.promise;
+  return choice === null || choice < 0 ? null : potentialGround[choice];
+}
 
-  if (!ownGround) {
-    // Send message if player left stuff.
-    let thgI = fgt;
-    while (thgI !== SRM && resTrans[thgI] >= 0) thgI++;
+/** A short name for use in a sentence: bare coordinates become "sector 3,4". */
+function placeName(name: string): string {
+  return /^-?\d+,-?\d+$/.test(name.trim()) ? 'sector ' + name.trim() : name;
+}
 
-    if (thgI !== SRM) {
-      const locn = loc(Limbo, grndID);
-      addNews(groundStatus, TrnsShp, locn, player, 0, 0);
-      for (thgI = fgt; thgI <= tri; thgI++) addNews(groundStatus, Trns2, locn, -resTrans[thgI], thgI, 0);
-    }
-  }
-
-  for (let thgI = fgt; thgI <= tri; thgI++) {
-    grnShIO[thgI] = grnSh[thgI];
-    grnCrIO[thgI] = grnCr[thgI];
-    fltShIO[thgI] = fltSh[thgI];
-    fltCrIO[thgI] = fltCr[thgI];
-  }
-  return true;
+/** "3 sectors away, arriving in about 2 years" for a fleet (or moving starbase) that has a destination. */
+function travelText(fltID: IDNumber): string {
+  const d = distance(getCoord(fltID), getFleetDestination(fltID));
+  if (d === 0) return '';
+  const eda = estimatedDateOfArrival(fltID);
+  return plural(d, 'sector') + ' away, arriving in about ' + plural(eda, 'year');
 }
 
 /* ---------------------------------------------------------------- MAIN ROUTINES */
@@ -504,25 +143,32 @@ export async function launchFleetCommand(ui: UIContext, fleetName: string, launc
   // FleetName[1]:=UpCase(FleetName[1]);
   fleetName = fleetName.substring(0, 1).replace(/[a-z]/, (c) => c.toUpperCase()) + fleetName.substring(1);
   const grnName = objectName(player, launchID, LongFormat);
+  const destName = getName(player, loc(dest, EmptyQuadrant), ShortFormat);
 
   await inputNewDistribution(ui, launchID, groundStatus, grnSh, grnCr, fltSh, fltCr, {
-    title: 'Deploy Fleet',
-    intro: fleetName + ' ready to be deployed from ' + grnName + '.',
+    title: 'Deploy ' + fleetName,
+    intro: fleetName + ' is ready to be deployed from ' + grnName + ' to ' + destName + '.',
     ok: 'Deploy',
-    groundCaption: objectName(player, launchID, ShortFormat),
-    fleetCaption: fleetName,
+    groundName: placeName(objectName(player, launchID, ShortFormat)),
+    fleetName,
+    newFleet: true,
+    fleetFuel: 0,
+    dest,
   });
 
   // (When cancelled the new fleet is still empty, so nothing is deployed.)
   if (!noShips(fltSh)) {
     const fltID = deployFleet(player, launchID, fltSh, fltCr, dest);
+    ui.error('');
     if (!sameID(fltID, EmptyQuadrant)) {
       addName(player, loc(Limbo, fltID), fleetName);
-      ui.message(fleetName + ' deployed, ' + myLord(player) + '.');
-    } else {
-      ui.message('(ERROR: Discrepancy in SetOfActiveFleets.)');
+      const travel = travelText(fltID);
+      ui.message(fleetName + ' deployed, ' + myLord(player) + (travel ? ': ' + travel + '.' : '.'));
+      ui.refresh();
+      ui.select(fltID);
+      return;
     }
-    ui.error('');
+    ui.message('(ERROR: Discrepancy in SetOfActiveFleets.)');
   }
 
   ui.refresh();
@@ -535,18 +181,22 @@ export async function abortFleetCommand(ui: UIContext, fltID: IDNumber): Promise
 
   const fltName = objectName(player, fltID, ShortFormat);
   // get non-empire ground
-  const ground = await getGround(ui, fltID, false, false, 'Abort Fleet:',
-    'What do you wish to join the fleet with, ' + myLord(player) + '?');
+  const ground = await getGround(ui, fltID, false, false, 'Disband ' + fltName,
+    'What do you wish to join the fleet with, ' + myLord(player) + '? All its ships, cargo and fuel go there ' +
+    'and ' + fltName + ' ceases to exist.');
 
   if (ground !== null) {
     const grnName = objectName(player, ground, LongFormat);
+    const groundEmp = getStatus(ground);
     let ok = true;
 
-    if (getStatus(ground) !== player) {
+    if (groundEmp !== player) {
       ok = await confirm([
         myLord(player) + ', ' + grnName + ' is not part of ' + empireName(player) + '.',
+        'Every ship and all the cargo of ' + fltName + ' would be handed over to ' +
+          (groundEmp === Indep ? 'its independent rulers' : empireName(groundEmp)) + ', and you cannot take them back.',
         'Are you sure you want to abort the fleet?',
-      ], { title: 'Abort Fleet:', danger: true });
+      ], { title: 'Give the fleet away?', ok: 'Hand it over', cancel: 'Keep the fleet', danger: true });
     }
 
     const grnShp = getShips(ground);
@@ -556,10 +206,19 @@ export async function abortFleetCommand(ui: UIContext, fltID: IDNumber): Promise
 
     // (The original asked this second question even after a "no" to the first.)
     if (ok && shI >= fgt) {
+      // On the player's own ground the types can be named; what foreign ground holds is not known.
+      const which: string[] = [];
+      if (groundEmp === player) {
+        for (let t = fgt; t <= trn; t++) {
+          if (grnShp[t] + fltShp[t] > 9999) which.push((grnShp[t] + fltShp[t] - 9999) + ' ' + PlainNames[t].toLowerCase());
+        }
+      }
       ok = await confirm([
         myLord(player) + ', an object cannot hold so many ships--some will be lost.',
+        'Nothing can hold more than 9999 ships of one kind' +
+          (which.length ? ': ' + which.join(', ') + ' would be destroyed.' : '; the surplus would be destroyed.'),
         'Are you sure you want to abort the fleet?',
-      ], { title: 'Abort Fleet:', danger: true });
+      ], { title: 'Ships will be lost', ok: 'Abort anyway', cancel: 'Keep the fleet', danger: true });
     }
 
     if (ok) {
@@ -580,7 +239,10 @@ export async function changeDestinationCommand(ui: UIContext, fltID: IDNumber, n
   const fltName = objectName(player, fltID, ShortFormat);
   const newDestName = getName(player, loc(newDestination, EmptyQuadrant), ShortFormat);
 
-  ui.message('New destination for ' + fltName + ': ' + newDestName);
+  // After the change: how far it is and when the engine expects the fleet there.
+  const travel = travelText(fltID);
+  ui.message('New destination for ' + fltName + ': ' + newDestName +
+    (travel ? ' — ' + travel + '.' : ' — it is already there and will stay.'));
   ui.error('');
   ui.refresh();
 }
@@ -590,10 +252,10 @@ export async function transferFleetCommand(ui: UIContext, fltID: IDNumber): Prom
   ui.message('');
   ui.error('');
 
-  const ground = await getGround(ui, fltID, false, false, 'Transfer Fleet:',
+  const fltName = objectName(player, fltID, ShortFormat);
+  const ground = await getGround(ui, fltID, false, false, 'Transfer: ' + fltName,
     'What shall I use as the target of the transfer, ' + myLord(player) + '?');
   if (ground !== null) {
-    const fltName = objectName(player, fltID, ShortFormat);
     const grnName = objectName(player, ground, LongFormat);
 
     const fltSh = getShips(fltID).slice();
@@ -604,11 +266,13 @@ export async function transferFleetCommand(ui: UIContext, fltID: IDNumber): Prom
     const groundStatus = getStatus(ground);
 
     const done = await inputNewDistribution(ui, ground, groundStatus, grnSh, grnCr, fltSh, fltCr, {
-      title: 'Transfer Fleet',
-      intro: fltName + ' ready for transfer with ' + grnName,
+      title: 'Transfer: ' + fltName,
+      intro: fltName + ' is ready for transfer with ' + grnName + '.',
       ok: 'Transfer',
-      groundCaption: objectName(player, ground, ShortFormat),
-      fleetCaption: fltName,
+      groundName: placeName(objectName(player, ground, ShortFormat)),
+      fleetName: fltName,
+      newFleet: false,
+      fleetFuel: getFleetFuel(fltID),
     });
 
     // Cancel leaves everything as it was (in the original <Esc> ended the transfer and applied it;
@@ -626,10 +290,13 @@ export async function transferFleetCommand(ui: UIContext, fltID: IDNumber): Prom
 
 export async function refuelFleetCommand(ui: UIContext, fltID: IDNumber): Promise<void> {
   const player = ui.player;
+  const fltN = objectName(player, fltID, ShortFormat);
+  let result = '';
 
   // can only refuel at empire worlds
-  const ground = await getGround(ui, fltID, true, true, 'Refuel Fleet:',
-    'Where shall I refuel from, ' + myLord(player) + '?');
+  const ground = await getGround(ui, fltID, true, true, 'Refuel ' + fltN,
+    'Where shall I refuel from, ' + myLord(player) + '?',
+    (g) => (sameID(g, fltID) ? 'its own cargo: ' : 'has ') + getTrillum(g) + ' kt of trillum');
   if (ground !== null) {
     const tonsOnGround = getTrillum(ground);
     const fltSh = getShips(fltID);
@@ -638,49 +305,77 @@ export async function refuelFleetCommand(ui: UIContext, fltID: IDNumber): Promis
     const tonsNeeded = trunc((maxFuel - fltFuel) / FuelPerTon) + 1;
     const maxTri = lesserInt(tonsNeeded, tonsOnGround);
 
-    const fltN = objectName(player, fltID, ShortFormat);
+    const own = sameID(fltID, ground);
     const grnN = objectName(player, ground, LongFormat);
+    const grnShort = own ? 'the cargo hold' : placeName(objectName(player, ground, ShortFormat));
 
-    const headline = sameID(fltID, ground)
+    const headline = own
       ? fltN + ' ready to refuel with trillum in cargo.'
       : fltN + ' ready to refuel with trillum from ' + grnN + '.';
 
-    // GetTrillumToUse
-    const maxTriN = String(maxTri);
-    const inp = h('input', {
-      id: 'refuel-tons', type: 'text', inputMode: 'numeric', class: 'num-input', maxLength: 6, autocomplete: 'off',
-      value: maxTriN,
-    });
+    // GetTrillumToUse. (The original took an empty or 0 entry as "the maximum" and refused more
+    // than the maximum or a negative amount; the stepper offers exactly 1..maximum, starting at
+    // the maximum.)
+    const tank = meter('Fuel tank of ' + fltN);
+    const after = h('p', { class: 'fl-preview' });
     const err = h('div', { class: 'dlg-error', role: 'alert' });
-    const trillum = await openDialog<number>({
-      title: 'Refuel Fleet:',
-      body: h('div', null,
-        h('div', { class: 'dlg-text' }, h('p', null, headline)),
-        h('div', { class: 'refuel-row' },
-          h('label', { for: 'refuel-tons' }, 'Tons of trillum (max: ' + maxTriN + ' tons ):'),
-          inp,
-          h('button', { type: 'button', class: 'mini', title: 'Use the maximum', onclick: () => { inp.value = maxTriN; err.textContent = ''; inp.focus(); } }, 'max'),
-        ),
-        h('p', { class: 'dim' }, 'Leave empty (or 0) to use the maximum.'),
-        err,
+    const maxTriN = String(maxTri);
+    const update = (tons: number): void => {
+      err.textContent = '';
+      // RefuelFleet: each kiloton gives FuelPerTon units; the tank cannot hold more than its capacity.
+      let fuel = fltFuel + 1.0 * tons * FuelPerTon;
+      if (fuel > maxFuel) fuel = maxFuel;
+      const full = fuel >= maxFuel;
+      tank.set(maxFuel > 0 ? fuel / maxFuel : 0,
+        'Tank: ' + fuelText(fltFuel) + ' now, ' + fuelText(fuel) + ' of ' + fuelText(maxFuel) + ' after refuelling' + (full ? ' (full).' : '.'),
+        false);
+      const cargo = getCargo(fltID).slice();
+      if (own) cargo[tri] = cargo[tri] - tons;
+      const years = trunc(fuel / fuelConsumption(fltSh, cargo));
+      after.textContent = 'That is fuel for about ' + plural(years, 'year') + '. ' +
+        (own ? 'The cargo hold' : cap(grnShort)) + ' keeps ' + (tonsOnGround - tons) + ' kt of trillum.';
+    };
+    const stepper = stepperRow({
+      label: 'Trillum to use',
+      note: 'kilotons · at most ' + maxTriN + ': ' + (tonsNeeded <= tonsOnGround ? 'that fills the tank' : 'all that ' + grnShort + ' has'),
+      min: lesserInt(1, maxTri), max: maxTri, value: maxTri, allLabel: 'Max',
+      onChange: update,
+    });
+    const body = h('div', { class: 'fl-refuel', tabIndex: -1 },
+      h('p', { class: 'fl-intro' }, headline),
+      statGrid(
+        stat('Fuel now', fuelText(fltFuel)),
+        stat('Tank holds', fuelText(maxFuel)),
+        stat('Uses a year', fuelText(fuelConsumption(fltSh, getCargo(fltID)))),
+        stat(own ? 'Trillum in cargo' : 'Trillum there', tonsOnGround + ' kt', tonsOnGround === 0 ? 'bad' : ''),
       ),
+      maxTri === 0 ? h('p', { class: 'fl-preview fl-warn' }, 'There is no trillum to refuel with.')
+        : fltFuel >= maxFuel ? h('p', { class: 'fl-preview fl-warn' }, 'The tank is already full: refuelling now uses up 1 kt of trillum for nothing.')
+          : null,
+      stepper.el,
+      stickyFoot(tank.el, after, err),
+    );
+    update(maxTri);
+    if (maxTri === 0) stepper.el.querySelectorAll<HTMLButtonElement | HTMLInputElement>('button, input').forEach((c) => { c.disabled = true; });
+
+    const trillum = await openDialog<number>({
+      title: 'Refuel ' + fltN,
+      body,
+      width: 'min(96vw, 30rem)',
+      focus: body,
       buttons: [
         {
           label: 'Refuel',
           kind: 'primary',
           action: () => {
-            // InputIntegerDisplayScreen: '' is 0, anything that is not a number is -MaxInt.
-            const text = inp.value.trim();
-            let triInp = text === '' ? 0 : /^[+-]?\d+$/.test(text) ? Number(text) : -MaxInt;
+            let triInp = stepper.get();
             if (triInp === 0) {
               triInp = maxTri; // Maximum used as default.
             } else if (triInp > maxTri) {
               err.textContent = 'The maximum amount allowable is ' + maxTriN + ' tons, ' + myLord(player) + '.';
-              inp.select();
               return undefined;
             } else if (triInp < 0) {
               err.textContent = 'That is a most bizarre request, ' + myLord(player) + '.';
-              inp.select();
               return undefined;
             }
             return triInp;
@@ -690,10 +385,14 @@ export async function refuelFleetCommand(ui: UIContext, fltID: IDNumber): Promis
       ],
     });
     // (The original could not be left without refuelling; Cancel here changes nothing.)
-    if (trillum !== null && trillum >= 0) refuelFleet(fltID, ground, trillum);
+    if (trillum !== null && trillum >= 0) {
+      refuelFleet(fltID, ground, trillum);
+      result = fltN + ' refuelled with ' + trillum + ' kt of trillum from ' + (own ? 'its cargo' : grnN) + ', ' + myLord(player) +
+        ': the tank now holds ' + fuelText(getFleetFuel(fltID)) + ' of ' + fuelText(maxFuel) + '.';
+    }
   }
 
-  ui.message('');
+  ui.message(result);
   ui.error('');
   ui.refresh();
 }
@@ -709,7 +408,10 @@ export async function launchProbeCommand(ui: UIContext, coord: XYCoord): Promise
 
     const pNumN = String(11 - pNum);
     const locN = getName(player, loc(coord, EmptyQuadrant), LongFormat);
-    ui.message('Probe #' + pNumN + ' launched to ' + locN);
+    // GetProbe counts the ready probes down: what it returns now is the next one, if any.
+    const left = getProbe(player);
+    ui.message('Probe #' + pNumN + ' launched to ' + locN + '. ' +
+      (left === 0 ? 'That was the last probe that was ready.' : 'More probes are ready.'));
     ui.error('');
   }
   ui.refresh();
@@ -719,49 +421,130 @@ export async function mineSweeperCommand(ui: UIContext, fltID: IDNumber): Promis
   const player = ui.player;
   const xyc = getCoord(fltID);
   const emp = enemyMine(xyc);
+  const fltN = objectName(player, fltID, ShortFormat);
+  const here = getName(player, loc(xyc, EmptyQuadrant), ShortFormat);
   if (emp === Indep) {
-    ui.message('No SRMs found, ' + myLord(player) + '.');
+    ui.message('No SRMs found, ' + myLord(player) + ': there is no mine field at ' + here + ' for ' + fltN + ' to clear.');
   } else {
     if (emp !== player) addNews(enemyMine(xyc), SRMClear, loc(xyc, EmptyQuadrant), player, 0, 0);
     putMine(xyc, Indep);
     clrMineScout(xyc);
 
-    ui.message('Mine sweeping completed, ' + myLord(player) + '.');
+    ui.message('Mine sweeping completed, ' + myLord(player) + ': ' + fltN + ' has cleared the SRM field at ' + here + '.');
   }
   ui.refresh();
 }
 
-/** Pascal SourceError: the message for a compile error. */
-function sourceErrorLine(error: number, lineNo: number): string {
+/** Pascal SourceError: the message for a compile error, with what to do about it. */
+function sourceErrorLine(error: number, lineNo: number, offending: string): string {
   const lineNumStr = String(lineNo);
+  const quoted = offending ? ' (“' + offending + '”)' : '';
   switch (error) {
-    case BadCommandOER: return 'Unknown command in line ' + lineNumStr;
-    case BadDestOER: return 'Unknown destination in line ' + lineNumStr;
-    case BadResourceOER: return 'Unknown resource in line ' + lineNumStr;
-    case BadTransferOER: return 'Bad transfer value in line ' + lineNumStr;
-    default: return 'Error in line ' + lineNumStr;
+    case BadCommandOER:
+      return 'Unknown command in line ' + lineNumStr + quoted + '. A line must begin with DESTination, TRANsfer, SRMSweep, WAIT or REPEat.';
+    case BadDestOER:
+      return 'Unknown destination in line ' + lineNumStr + quoted + '. After DESTination write one of your names for a place or fleet, or coordinates like 12,7 — without blanks.';
+    case BadResourceOER:
+      return 'Unknown resource in line ' + lineNumStr + quoted + '. Write TRANsfer, an amount and a resource code, e.g. TRANsfer 100 MET.';
+    case BadTransferOER:
+      return 'Bad transfer value in line ' + lineNumStr + quoted + '. The amount must be a whole number: 100 loads 100, -100 unloads 100.';
+    default: return 'Error in line ' + lineNumStr + quoted;
   }
 }
 
-/** A reminder of the order language (ORDERS.PAS ParseLine, FLEET.PAS ExecuteFleetOrders). */
-function ordersHelp(): HTMLElement {
-  const text = [
-    'One order per line. Only the first four letters of an order count; case does not matter.',
-    '',
-    '  DESTination <place>       head for a named place or coordinates (one word, no blanks)',
-    '  TRANsfer <n> <resource>   at one of your worlds or bases: +n loads n, -n unloads n',
-    '  SRMSweep                  clear the SRM field in the sector (needs 100 starships)',
-    '  WAIT                      do nothing more until next year',
-    '  REPEat                    start again from the first order',
-    '',
-    'Resources: FGT HKR JMP JTN PEN STR TRN  MEN NNJ AMB CHE MET SUP TRI',
-    'Orders are carried out each time the fleet has arrived, up to and including the next',
-    'DESTination or WAIT. Removing every line cancels the orders.',
-  ];
-  const el = h('pre', { class: 'lines orders-help dim' });
-  clear(el);
-  el.textContent = text.join('\n');
-  return el;
+/** The open orders editor (the textarea of the top-most dialog). */
+function ordersEditor(): HTMLTextAreaElement | null {
+  const editors = document.querySelectorAll<HTMLTextAreaElement>('#modal-root textarea.editor');
+  return editors.length ? editors[editors.length - 1] : null;
+}
+
+/** Add `line` to the orders as a line of its own, after the line the cursor is in. */
+function insertOrderLine(line: string, thenType: boolean): void {
+  const ta = ordersEditor();
+  if (!ta) return;
+  const text = ta.value;
+  // end of the line the cursor is in
+  let at = text.indexOf('\n', ta.selectionEnd);
+  if (at < 0) at = text.length;
+  const lineStart = text.lastIndexOf('\n', at - 1) + 1;
+  const currentEmpty = text.substring(lineStart, at).trim() === '';
+  const before = currentEmpty ? text.substring(0, lineStart) : text.substring(0, at) + '\n';
+  ta.value = before + line + text.substring(at);
+  const caret = before.length + line.length;
+  ta.setSelectionRange(caret, caret);
+  ta.dispatchEvent(new Event('input', { bubbles: true }));
+  // Only lines that still need something typed bring up the keyboard.
+  if (thenType) ta.focus();
+  ta.scrollTop = ta.scrollHeight;
+}
+
+/** Put a resource code where the cursor is. */
+function insertOrderWord(word: string): void {
+  const ta = ordersEditor();
+  if (!ta) return;
+  const text = ta.value;
+  const start = ta.selectionStart;
+  const end = ta.selectionEnd;
+  const lead = start > 0 && !/[ \n]/.test(text[start - 1]) ? ' ' : '';
+  ta.value = text.substring(0, start) + lead + word + text.substring(end);
+  const caret = start + lead.length + word.length;
+  ta.setSelectionRange(caret, caret);
+  ta.dispatchEvent(new Event('input', { bubbles: true }));
+  ta.focus();
+}
+
+/** [fgt..tri]: the codes of ORDERS.PAS ResourceName, with what they stand for. */
+const OrderResourceCodes = ['FGT', 'HKR', 'JMP', 'JTN', 'PEN', 'STR', 'TRN', 'MEN', 'NNJ', 'AMB', 'CHE', 'MET', 'SUP', 'TRI'];
+
+/**
+ * A plain-language guide to the order language (ORDERS.PAS ParseLine, FLEET.PAS ExecuteFleetOrders)
+ * with examples that can be tapped into the editor.
+ */
+function ordersHelp(ui: UIContext, fltID: IDNumber): HTMLElement {
+  const player = ui.player;
+  const example = (line: string, says: string, thenType: boolean): HTMLElement =>
+    h('button', { type: 'button', class: 'fl-ex', title: 'Add this line to the orders', onclick: () => insertOrderLine(line, thenType) },
+      h('code', null, line.trim() === line ? line : line + '…'), h('span', null, says));
+
+  // Places the fleet knows a (blank-free) name for: where it is and where it is going.
+  const places: string[] = [];
+  const addPlace = (xyc: XYCoord): void => {
+    if (sameXY(xyc, Limbo)) return;
+    const name = getName(player, loc(xyc, EmptyQuadrant), ShortFormat).trim();
+    const back = getLocation(player, name);
+    const known = !(sameID(back.id, EmptyQuadrant) && sameXY(back.xy, Limbo));
+    if (name && !name.includes(' ') && known && !places.includes(name)) places.push(name);
+  };
+  addPlace(getCoord(fltID));
+  addPlace(getFleetDestination(fltID));
+
+  const examples = h('div', { class: 'fl-exs', role: 'group', 'aria-label': 'Example orders' },
+    ...places.map((p) => example('DESTination ' + p, 'fly to ' + p, false)),
+    example('DESTination ', 'fly to a place: type its name or x,y', true),
+    example('TRANsfer 100 MET', 'load 100 metals from your world or base here', false),
+    example('TRANsfer -100 MET', 'unload 100 metals there', false),
+    example('SRMSweep', 'clear the mine field here (needs 100 starships)', false),
+    example('WAIT', 'stop here until next year', false),
+    example('REPEat', 'start again from the first line', false),
+  );
+
+  const codes = h('div', { class: 'fl-codes', role: 'group', 'aria-label': 'Resource codes' },
+    OrderResourceCodes.map((code, i) =>
+      h('button', { type: 'button', class: 'fl-code', title: 'Put ' + code + ' where the cursor is', onclick: () => insertOrderWord(code) },
+        h('code', null, code), h('span', null, PlainNames[fgt + i].toLowerCase()))));
+
+  const how = h('details', { class: 'nx-details' }, h('summary', null, 'How orders work'),
+    h('ul', { class: 'fl-how' },
+      h('li', null, 'Each time the fleet arrives at its destination it works down the list, up to and including the next DESTination or WAIT, and carries on from there the next time.'),
+      h('li', null, 'TRANsfer only works at one of your own worlds or starbases. A positive amount loads, a negative amount unloads; the fleet never takes more than is there or than its transports can carry.'),
+      h('li', null, 'Only the first four letters of an order count (DEST, TRAN, SRMS, WAIT, REPE) and capitals do not matter.'),
+      h('li', null, 'A place is one word: one of your names for a world, base or fleet, or coordinates such as 12,7.'),
+      h('li', null, 'Giving an empty list cancels the fleet\'s orders.')));
+  const res = h('details', { class: 'nx-details' }, h('summary', null, 'Resource codes for TRANsfer'), codes);
+
+  return h('div', { class: 'fl-orders-help' },
+    h('p', { class: 'fl-intro' }, 'Orders are a list the fleet follows by itself, one order per line. Tap an example to add it, then change it as you like.'),
+    examples, res, how);
 }
 
 export async function fleetOrdersCommand(ui: UIContext, fltID: IDNumber): Promise<void> {
@@ -785,22 +568,31 @@ export async function fleetOrdersCommand(ui: UIContext, fltID: IDNumber): Promis
   // Edit / compile until the orders compile or the player gives up. A compile error is shown
   // under the editor (which stays open), with the offending line selected.
   let code: OrderStructure = initializeOrders();
-  const edited = await editLines('Anacreon: Orders — ' + objectName(player, fltID, ShortFormat), source, {
-    intro: ordersHelp(),
+  const edited = editLines('Orders for ' + objectName(player, fltID, ShortFormat), source, {
+    intro: ordersHelp(ui, fltID),
     ok: 'Give orders',
-    rows: 10,
+    rows: 6,
     validate: (lines) => {
       const r = compileOrders(player, lines);
       if (r.error !== NoOER) {
         const offending = (lines[r.lineNo - 1] ?? '').trim();
         selectEditorLine(r.lineNo);
-        return sourceErrorLine(r.error, r.lineNo) + (offending ? ':  ' + offending : '');
+        return sourceErrorLine(r.error, r.lineNo, offending);
       }
       code = r.code;
       return null;
     },
   });
-  const abort = edited === null;
+  // editLines puts the focus in the editor; start at the top of the guide instead, and on touch
+  // screens do not bring up the keyboard before the player wants to type.
+  const ta = ordersEditor();
+  const win = ta?.closest<HTMLElement>('.dlg-window');
+  if (ta && win) {
+    if (window.matchMedia('(pointer: coarse)').matches) { ta.blur(); win.focus(); }
+    const scroller = win.querySelector<HTMLElement>('.dlg-body');
+    if (scroller) scroller.scrollTop = 0;
+  }
+  const abort = (await edited) === null;
 
   if (!abort) {
     disposeOrders(oldCode);
@@ -813,7 +605,8 @@ export async function fleetOrdersCommand(ui: UIContext, fltID: IDNumber): Promis
       // PASCAL-BUG: when existing orders are edited the fleet keeps its old next-statement
       // number, even if the new orders have fewer statements.
       setFleetNextStatement(fltID, com);
-      ui.message('Orders to ' + fltN + ' completed, ' + myLord(player) + '.');
+      ui.message('Orders to ' + fltN + ' completed, ' + myLord(player) + ': ' +
+        plural(numberOfCommands(code), 'order') + ', carried out each time it arrives.');
     }
     setFleetCode(fltID, code);
   }
@@ -823,8 +616,7 @@ export async function fleetOrdersCommand(ui: UIContext, fltID: IDNumber): Promis
 
 /** Select line `lineNo` (1-based) in the open orders editor, so the error is easy to find. */
 function selectEditorLine(lineNo: number): void {
-  const editors = document.querySelectorAll<HTMLTextAreaElement>('#modal-root textarea.editor');
-  const ta = editors.length ? editors[editors.length - 1] : null;
+  const ta = ordersEditor();
   if (!ta || lineNo < 1) return;
   const lines = ta.value.split('\n');
   let start = 0;

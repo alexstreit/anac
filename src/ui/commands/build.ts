@@ -26,15 +26,18 @@ import { ConsCargoNeeded, ThingNames, YearsToBuild } from '../../engine/datacnst
 import {
   LongFormat, ShortFormat,
   addName, deleteName, empireName, getBaseType, getCargo, getConstrTimeLeft, getConstrType, getCoord,
-  getCoordName, getDefenseSettings, getDefinedName, getEmpireTechnology, getFleets, getPopulation, getStatus,
+  getCoordName, getDefenseSettings, getDefinedName, getEmpireTechnology, getFleets, getGateType, getPopulation, getStatus,
   getWarpLinkFreq, known, location2Index, myLord, objectName, setDefenseSettings, setWarpLinkFreq,
 } from '../../engine/primintr';
 import { construction, destroyConstruction } from '../../engine/intrface';
 import { selfDestructObject } from '../../engine/sbase';
 import type { UIContext } from '../ctx';
-import { choose, confirm, notice, openDialog, openDialogHandle } from '../dialogs';
+import { notice, openDialog, openDialogHandle } from '../dialogs';
 import type { DialogHandle } from '../dialogs';
 import { h } from '../dom';
+import { cap, card, listRow, meter, stepperRow, stickyFoot } from '../next/kit';
+import type { Meter, Stepper } from '../next/kit';
+import { empireColor } from '../next/nextmap';
 
 /** CONSTR.PAS ConsName: ARRAY [ConstrTypes] OF STRING [24] (SRM..dis). */
 const ConsName: string[] = [];
@@ -47,9 +50,24 @@ ConsName[SRM + 5] = 'stargate'; // gte
 ConsName[SRM + 6] = 'warp link'; // lnk
 ConsName[SRM + 7] = 'jumpspace disrupter'; // dis
 
+/**
+ * What each construction is for, in one sentence. Every statement is something the engine does:
+ * mines (FLEET UpdateFleet / MineFieldDamage), base scanners (INTRFACE InRangeOfStarbase), moving
+ * bases (SBASE), the fortress boost and the gates (PassingThroughFortress / PassingThroughGate),
+ * disrupters (InRangeOfDisrupter / InRangeOfMyDisrupter), base defenses (UPDATE).
+ */
+const ConsPurpose: string[] = [];
+ConsPurpose[SRM] = 'A minefield. Enemy jumpship and hunter-killer fleets that enter the sector are stopped and lose ships.';
+ConsPurpose[SRM + 1] = 'A starbase you can move. Its scanners watch everything within 5 sectors and it builds heavy defenses.';
+ConsPurpose[SRM + 2] = 'The strongest starbase; it can move and scans 5 sectors. Fleets setting out from it cross their first 5 sectors at once.';
+ConsPurpose[SRM + 3] = 'A factory city in space: billions of people and industry that produce like a world. It cannot move and has no scanners.';
+ConsPurpose[SRM + 4] = 'A small listening post. Its scanners watch everything within 5 sectors; it is only lightly defended.';
+ConsPurpose[SRM + 5] = 'Fleets leaving its sector reach any destination in a single year. Only empires that know its frequency can use it.';
+ConsPurpose[SRM + 6] = 'A cheaper gate: fleets leaving its sector reach a stargate or warp link elsewhere in a single year. Guarded by a frequency.';
+ConsPurpose[SRM + 7] = 'Stops enemy jumpship and hunter-killer fleets within 3 sectors, and speeds your warp fleets within 2. Guarded by a frequency.';
+
 /** The raw materials a construction site consumes: `FOR ThgI:=che TO tri DO IF ThgI<>sup`. */
 const ConsMaterials: CargoTypes[] = [che, met, tri];
-const MaterialAbbr: Record<number, string> = { [che]: 'che', [met]: 'met', [tri]: 'tri' };
 
 /** `Line[1]:=UpCase(Line[1])`. */
 function upFirst(s: string): string {
@@ -61,6 +79,65 @@ function noun(line: string): string {
   return ('AEIOUY'.includes(line.charAt(0).toUpperCase()) && line.length > 0 ? 'an ' : 'a ') + line;
 }
 
+function years(n: number): string {
+  return n + (n === 1 ? ' year' : ' years');
+}
+
+/** 'a, b and c'. */
+function listWords(items: string[]): string {
+  if (items.length <= 1) return items.join('');
+  return items.slice(0, -1).join(', ') + ' and ' + items[items.length - 1];
+}
+
+/** 'chemicals', 'metals', 'trillum': ThingNames without the unit ('megatons of chemicals'). */
+function materialName(t: CargoTypes): string {
+  return ThingNames[t].replace(/^.* of /, '');
+}
+
+/** 'megatons' / 'kilotons'. */
+function materialUnit(t: CargoTypes): string {
+  return ThingNames[t].includes(' of ') ? ThingNames[t].replace(/ of .*$/, '') : '';
+}
+
+function count(n: number): string {
+  return n.toLocaleString('en-US');
+}
+
+/**
+ * '110 megatons of chemicals, 500 megatons of metals and 80 kilotons of trillum' for the materials
+ * with a non-zero quantity; `short` leaves the units out.
+ */
+function materialWords(qty: (t: CargoTypes) => number, short = false): string {
+  return listWords(ConsMaterials.filter((t) => qty(t) > 0).map((t) => count(qty(t)) + ' ' + (short ? materialName(t) : ThingNames[t])));
+}
+
+function errorBox(): HTMLElement {
+  return h('div', { class: 'bd-error', role: 'alert' });
+}
+
+/**
+ * A question whose "yes" destroys something. `defaultNo` reproduces the original's (y/N) prompts:
+ * the safe answer has the focus and Enter does not confirm.
+ */
+async function dangerConfirm(o: {
+  title: string; lines: string[]; yes: string; no: string; defaultNo?: boolean;
+}): Promise<boolean> {
+  const handle = openDialogHandle<boolean>({
+    title: o.title,
+    body: h('div', { class: 'dlg-text bd-danger-text' }, o.lines.map((l, i) => h('p', { class: i === 0 ? 'bd-lead' : '' }, l))),
+    class: 'danger bd-danger',
+    buttons: [
+      { label: o.yes, kind: o.defaultNo ? 'normal' : 'primary', key: 'y', action: () => true },
+      { label: o.no, kind: 'cancel', key: 'n', action: () => false },
+    ],
+  });
+  if (o.defaultNo) {
+    const btns = handle.window.querySelectorAll<HTMLButtonElement>('.dlg-buttons button');
+    btns[btns.length - 1]?.focus();
+  }
+  return (await handle.promise) === true;
+}
+
 /* ------------------------------------------------------------------------- */
 
 /** `PROCEDURE AbortConstructionCommand(ConID: IDNumber)`. */
@@ -69,8 +146,20 @@ export async function abortConstructionCommand(ui: UIContext, conID: IDNumber): 
   ui.error('');
   ui.message('');
   let conName = objectName(player, conID, LongFormat);
-  const yes = await confirm('Are you sure you want to abort ' + conName + '?', {
-    title: 'Abort Construction', ok: 'Abort construction', cancel: 'No', danger: true,
+  const conType = getConstrType(conID);
+  const total = YearsToBuild[conType];
+  const done = total - getConstrTimeLeft(conID);
+  const yes = await dangerConfirm({
+    title: 'Abort construction',
+    lines: [
+      'Are you sure you want to abort ' + conName + '?',
+      'The ' + ConsName[conType] + ' will not be built. ' +
+        (done > 0
+          ? 'The ' + years(done) + ' of work done so far and the materials used for it are lost.'
+          : 'No work has been done on it yet, so nothing but the site is lost.'),
+    ],
+    yes: 'Abort construction',
+    no: 'Keep building',
   });
   if (yes) {
     conName = upFirst(conName);
@@ -82,7 +171,7 @@ export async function abortConstructionCommand(ui: UIContext, conID: IDNumber): 
 
 /**
  * `PROCEDURE InputConstrType(Player; VAR ConsType; VAR Abort)` — the menu of construction types
- * the empire's technology allows. Resolves null on abort.
+ * the empire's technology allows (types it lacks are not listed). Resolves null on abort.
  */
 async function inputConstrType(ui: UIContext, player: Empire, xyc: XYCoord): Promise<ConstrTypes | null> {
   const { techSet: technology } = getEmpireTechnology(player);
@@ -92,20 +181,47 @@ async function inputConstrType(ui: UIContext, player: Empire, xyc: XYCoord): Pro
   }
 
   if (potentialConstr.length > 0) {
-    const items = potentialConstr.map((conI) => ({
-      label: upFirst(ConsName[conI]),
-      detail:
-        YearsToBuild[conI] + ' years; per year: ' +
-        ConsMaterials.map((t) => ConsCargoNeeded[conI][t] + ' ' + MaterialAbbr[t]).join(', '),
-      hint: ConsMaterials.map((t) => ConsCargoNeeded[conI][t] + ' ' + ThingNames[t] + ' per year.').join('\n'),
-    }));
-    const sel = await choose('Construction', items, {
-      intro: ['What kind of construction do you wish to start at ' + getCoordName(xyc) + '?'],
-      width: 'min(94vw, 42rem)',
+    let sel = 0;
+    const options = h('div', { class: 'bd-options', role: 'radiogroup', 'aria-label': 'Kind of construction' });
+    potentialConstr.forEach((conI, i) => {
+      const n = YearsToBuild[conI];
+      const radio = h('input', {
+        type: 'radio', name: 'bd-constr', class: 'bd-radio', checked: i === 0,
+        onchange: () => { sel = i; },
+      });
+      options.appendChild(h('label', { class: 'bd-option' },
+        radio,
+        h('span', { class: 'bd-option-body' },
+          h('span', { class: 'bd-option-head' }, h('strong', null, upFirst(ConsName[conI])), h('span', { class: 'bd-pill' }, years(n))),
+          h('span', { class: 'bd-option-what' }, ConsPurpose[conI]),
+          h('span', { class: 'bd-option-cost' },
+            'Each year: ' + materialWords((t) => ConsCargoNeeded[conI][t]) + '. ' +
+            'Over ' + years(n) + ': ' + materialWords((t) => ConsCargoNeeded[conI][t] * n, true) + '.'))));
     });
-    return sel === null ? null : potentialConstr[sel];
+    const body = h('div', null,
+      h('p', { class: 'nx-sub bd-intro' }, 'What kind of construction do you wish to start at ' + getCoordName(xyc) + '?'),
+      options,
+      stickyFoot(h('p', { class: 'bd-foot-note' },
+        'The materials are taken each year from your fleets waiting in the sector. In a year when they hold too little, nothing is used and no work is done.')),
+    );
+    const ok = await openDialog<boolean>({
+      title: 'New construction site',
+      body,
+      width: 'min(96vw, 36rem)',
+      buttons: [
+        { label: 'Start construction', kind: 'primary', action: () => true },
+        { label: 'Cancel', kind: 'cancel', action: () => false },
+      ],
+    });
+    return ok === true ? potentialConstr[sel] : null;
   }
-  ui.message(myLord(player) + ", you don't have the technology to build anything!");
+  // (one adviser line, shown in both places: MyLord draws a random title each time it is called)
+  const line = myLord(player) + ", you don't have the technology to build anything!";
+  ui.message(line);
+  await notice([
+    line,
+    'Construction becomes possible when the empire masters a technology such as SRM fields, outposts or command bases.',
+  ], 'New construction site');
   return null;
 }
 
@@ -129,7 +245,7 @@ export async function constructCommand(ui: UIContext, xyc: XYCoord): Promise<voi
     'Construction will take approximately ' + timeN + ' years to finish and will ' +
       'require the following quantities of raw material:',
   ];
-  const needs = h('ul', { class: 'build-note' });
+  const needs = h('ul', { class: 'bd-needs' });
   for (let thgI = che; thgI <= tri; thgI++) {
     if (thgI !== sup) needs.appendChild(h('li', null, ConsCargoNeeded[consType][thgI] + ' ' + ThingNames[thgI] + ' per year.'));
   }
@@ -144,88 +260,110 @@ export async function constructCommand(ui: UIContext, xyc: XYCoord): Promise<voi
   }
 
   ui.refresh();
-  await notice(h('div', { class: 'dlg-text' }, lines.map((l) => h('p', null, l)), needs), 'Construction');
+  await notice(
+    h('div', { class: 'dlg-text' },
+      lines.map((l) => h('p', null, l)),
+      needs,
+      h('p', { class: 'nx-sub' },
+        'Send a fleet carrying these materials to the site and leave it there. “Site status” in the Build commands shows what each site still lacks.')),
+    'Construction',
+  );
+}
+
+/** Materials aboard the player's fleets in the sector of a site (CONSTR.PAS ConstrStatusCommand). */
+function materialsAtSite(player: Empire, conXY: XYCoord): CargoArray {
+  const cargoAvail: CargoArray = newResArray();
+  const cargoFleets = inter(getFleets(conXY), G.setOfFleetsOf[player]);
+  for (let j = 1; j <= MaxNoOfFleets; j++) {
+    if (cargoFleets.has(j)) {
+      const fltCargo = getCargo(id(Flt, j));
+      for (let carI = che; carI <= tri; carI++) cargoAvail[carI] = thgLmt(cargoAvail[carI] + fltCargo[carI]);
+    }
+  }
+  return cargoAvail;
 }
 
 /** `PROCEDURE ConstrStatusCommand`. */
 export async function constrStatusCommand(ui: UIContext): Promise<void> {
   const player = ui.player;
-  const tbl = h('table', { class: 'grid' });
-  const groups = ['Needed per year', 'Held by our fleets there', 'Materials Needed'];
-  tbl.appendChild(
-    h('tr', null,
-      h('th', { rowSpan: 2, scope: 'col' }, 'Site'),
-      h('th', { rowSpan: 2, scope: 'col' }, 'Type'),
-      h('th', { rowSpan: 2, scope: 'col', class: 'num' }, 'Date of Completion'),
-      h('th', { rowSpan: 2, scope: 'col', class: 'num' }, 'Years left'),
-      groups.map((g) => h('th', { colSpan: 3, scope: 'colgroup', class: 'group' }, g)),
-    ),
-  );
-  tbl.appendChild(
-    h('tr', null,
-      groups.flatMap((g) =>
-        ConsMaterials.map((t, i) =>
-          h('th', { scope: 'col', class: 'num' + (i === 0 ? ' gstart' : ''), 'aria-label': g + ': ' + ThingNames[t] }, MaterialAbbr[t]))),
-    ),
-  );
+  const list = h('div', { class: 'bd-sites' });
 
   let handle: DialogHandle<true> | null = null;
   let noOfLines = 0;
+  let noShort = 0;
   for (let i = 1; i <= MaxNoOfConstrSites; i++) {
     if (!G.setOfConstructionSitesOf[player].has(i)) continue;
     const conID = id(Con, i);
     const conName = objectName(player, conID, ShortFormat);
     const conType = getConstrType(conID);
     const timeLeft = getConstrTimeLeft(conID);
+    const total = YearsToBuild[conType];
 
-    // Materials aboard the player's fleets in the sector.
-    const cargoAvail: CargoArray = newResArray();
     const conXY = getCoord(conID);
-    const cargoFleets = inter(getFleets(conXY), G.setOfFleetsOf[player]);
-    for (let j = 1; j <= MaxNoOfFleets; j++) {
-      if (cargoFleets.has(j)) {
-        const fltCargo = getCargo(id(Flt, j));
-        for (let carI = che; carI <= tri; carI++) cargoAvail[carI] = thgLmt(cargoAvail[carI] + fltCargo[carI]);
-      }
-    }
+    const cargoAvail = materialsAtSite(player, conXY);
 
     const go = (): void => {
       ui.focusSector(conXY);
       handle?.close(true);
     };
-    const num = (v: number, first: boolean, cls = ''): HTMLElement =>
-      h('td', { class: 'num ' + (first ? 'gstart ' : '') + cls }, String(v));
-    const row = h('tr', { class: 'row', title: 'Show ' + conName + ' on the map', onclick: go },
-      h('td', null, h('button', { type: 'button', class: 'link', onclick: (ev: Event) => { ev.stopPropagation(); go(); } }, conName)),
-      h('td', null, ConsName[conType]),
-      h('td', { class: 'num' }, String(G.year + timeLeft)),
-      h('td', { class: 'num' }, String(timeLeft)),
-      ConsMaterials.map((t, k) => num(ConsCargoNeeded[conType][t], k === 0)),
-      ConsMaterials.map((t, k) => num(cargoAvail[t], k === 0)),
-      ConsMaterials.map((t, k) => {
-        const cargoNeeded = greaterInt(0, ConsCargoNeeded[conType][t] - cargoAvail[t]);
-        return num(cargoNeeded, k === 0, cargoNeeded > 0 ? 'warn' : 'good');
-      }),
-    );
-    tbl.appendChild(row);
+
+    const progress = meter('Construction progress');
+    progress.set((total - timeLeft) / total,
+      timeLeft + ' of ' + years(total) + ' left · ready in ' + (G.year + timeLeft) + ' if supplied every year');
+
+    const rows = h('div', { class: 'bd-mats' });
+    const short: string[] = [];
+    for (const t of ConsMaterials) {
+      const need = ConsCargoNeeded[conType][t];
+      const cargoNeeded = greaterInt(0, need - cargoAvail[t]);
+      if (cargoNeeded > 0) short.push(count(cargoNeeded) + ' ' + ThingNames[t]);
+      rows.appendChild(h('div', { class: 'bd-mat' },
+        h('strong', null, cap(materialName(t))),
+        h('span', null, count(need) + ' ' + materialUnit(t) + ' needed · ' + count(cargoAvail[t]) + ' held'),
+        cargoNeeded > 0
+          ? h('span', { class: 'bd-short' }, count(cargoNeeded) + ' short')
+          : h('span', { class: 'bd-enough' }, '✓ enough')));
+    }
+    if (short.length) noShort++;
+
+    list.appendChild(card(
+      h('button', { type: 'button', class: 'bd-site-head', title: 'Show ' + conName + ' on the map', onclick: go },
+        h('span', { class: 'bd-site-name' },
+          h('h3', null, upFirst(ConsName[conType])),
+          h('span', { class: 'nx-sub' },
+            (conName === getCoordName(conXY) ? 'Sector ' : '“' + conName + '” · sector ') + getCoordName(conXY))),
+        h('span', { class: 'bd-site-go' }, 'Show ›')),
+      progress.el,
+      h('h4', { class: 'nx-sec' }, 'Materials this year · held by our fleets there'),
+      rows,
+      short.length
+        ? h('p', { class: 'bd-warn' }, h('span', { 'aria-hidden': 'true' }, '⚠ '),
+          'Short of ' + listWords(short) + '. Unless a fleet brings them before the year ends, no work is done this year.')
+        : h('p', { class: 'bd-ok' }, h('span', { 'aria-hidden': 'true' }, '✓ '), 'Supplied: work will go ahead this year.'),
+    ));
     noOfLines++;
   }
 
   if (noOfLines === 0) {
-    ui.message(myLord(player) + ', there are no active construction sites.');
+    const line = myLord(player) + ', there are no active construction sites.';
+    ui.message(line);
+    await notice([
+      line,
+      'To start one, tap an empty sector on the map and choose “Build here”.',
+    ], 'Construction status');
     return;
   }
 
   const body = h('div', null,
-    h('div', { class: 'build-scroll scroll-body' }, tbl),
-    h('p', { class: 'build-note dim' },
-      '“Materials Needed” is what a site still lacks this year: its yearly need less what our fleets in its sector hold. ' +
-      'Select a site to show it on the map.'),
+    h('p', { class: 'nx-sub bd-intro' },
+      noOfLines + (noOfLines === 1 ? ' site' : ' sites') + ' · ' +
+      (noShort === 0 ? 'all supplied for this year' : noShort + ' short of materials')),
+    list,
   );
   handle = openDialogHandle<true>({
-    title: 'Construction Status',
+    title: 'Construction status',
     body,
-    width: 'min(96vw, 60rem)',
+    width: 'min(96vw, 36rem)',
     buttons: [{ label: 'Close', kind: 'primary', action: () => true }],
   });
   await handle.promise;
@@ -233,34 +371,57 @@ export async function constrStatusCommand(ui: UIContext): Promise<void> {
 
 /* ------------------------------------------------------------------------- */
 
+/** 'Stargate', 'Warp link' or 'Jumpspace disrupter'. */
+function gateKind(obj: IDNumber): string {
+  return upFirst(ConsName[getGateType(obj)] ?? 'stargate');
+}
+
 /**
- * `PROCEDURE WarpLinkFreqList(Player; VAR ID)` — menu of the known stargates with the frequency
- * the player has set for each. Resolves EmptyQuadrant when there is none or the player exits.
+ * `PROCEDURE WarpLinkFreqList(Player; VAR ID)` — the known stargates with the frequency the
+ * player has set for each. Resolves EmptyQuadrant when there is none or the player exits.
  */
 async function warpLinkFreqList(ui: UIContext, player: Empire, initial: IDNumber): Promise<IDNumber> {
   const potentialID: IDNumber[] = [];
-  const items: { label: string; detail: string }[] = [];
   for (let i = 1; i <= MaxNoOfStargates; i++) {
     const obj = id(Gate, i);
-    if (known(player, obj)) {
-      const emp = getStatus(obj);
-      potentialID.push(obj);
-      items.push({
-        label: objectName(player, obj, LongFormat) + ' (' + empireName(emp) + ')',
-        detail: 'frequency ' + getWarpLinkFreq(player, obj),
-      });
-    }
+    if (known(player, obj)) potentialID.push(obj);
   }
 
   if (potentialID.length > 0) {
-    const sel = await choose('Warp Link Frequencies', items, {
-      intro: ['Which frequency do you wish to change?'],
-      initial: Math.max(0, potentialID.findIndex((p) => sameID(p, initial))),
-      width: 'min(94vw, 36rem)',
+    let handle: DialogHandle<IDNumber> | null = null;
+    let focus: HTMLElement | undefined;
+    const list = h('div', { class: 'nx-list' });
+    for (const obj of potentialID) {
+      const emp = getStatus(obj);
+      const row = listRow({
+        title: upFirst(objectName(player, obj, LongFormat)),
+        sub: gateKind(obj) + ' · ' + (emp === player ? 'yours' : empireName(emp)),
+        right: 'Frequency ' + getWarpLinkFreq(player, obj),
+        color: empireColor(emp),
+        own: emp === player,
+        onClick: () => handle?.close(obj),
+      });
+      if (!focus || sameID(obj, initial)) focus = row;
+      list.appendChild(row);
+    }
+    handle = openDialogHandle<IDNumber>({
+      title: 'Warp link frequencies',
+      body: h('div', null,
+        h('p', { class: 'nx-sub bd-intro' },
+          'Which frequency do you wish to change? A gate, link or disrupter serves us only while our number for it matches its owner’s.'),
+        list),
+      width: 'min(96vw, 34rem)',
+      focus,
+      buttons: [{ label: 'Close', kind: 'cancel', action: () => EmptyQuadrant }],
     });
-    return sel === null ? EmptyQuadrant : potentialID[sel];
+    return (await handle.promise) ?? EmptyQuadrant;
   }
-  ui.message('There are no known stargates in the galaxy, ' + myLord(player));
+  const line = 'There are no known stargates in the galaxy, ' + myLord(player);
+  ui.message(line);
+  await notice([
+    line + '.',
+    'Stargates, warp links and disrupters we build or discover will be listed here with our frequency for each.',
+  ], 'Warp link frequencies');
   return EmptyQuadrant;
 }
 
@@ -275,27 +436,46 @@ export async function warpLinkFrequencyCommand(ui: UIContext): Promise<void> {
     ui.message('');
     ui.error('');
     const str = objectName(player, gateID, LongFormat);
+    const own = getStatus(gateID) === player;
 
     const input = h('input', {
-      type: 'text', class: 'text-input', maxLength: 4, inputMode: 'numeric', autocomplete: 'off', spellcheck: false,
-      value: '',
+      type: 'text', class: 'nx-step-input bd-freq', maxLength: 4, inputMode: 'numeric', autocomplete: 'off', spellcheck: false,
+      value: String(getWarpLinkFreq(player, gateID)), 'aria-label': 'New frequency, 0 to 9999',
+      oninput: () => { err.textContent = ''; },
     });
-    const err = h('div', { class: 'dlg-error', role: 'alert' });
+    const err = errorBox();
+    /** Val(Response,NewFreq,Error): the typed number, or NaN. */
+    const typed = (): number => (/^ *[+-]?\d+$/.test(input.value) ? Number(input.value) : NaN);
+    const bump = (d: number): void => {
+      const n = typed();
+      const from = Number.isNaN(n) ? getWarpLinkFreq(player, gateID) : n;
+      input.value = String(Math.max(0, Math.min(9999, from + d)));
+      err.textContent = '';
+    };
     const newFreq = await openDialog<number>({
-      title: 'Warp Link Frequency',
+      title: 'Warp link frequency',
       body: h('div', null,
         h('div', { class: 'dlg-text' }, h('p', null, 'Our current frequency for ' + str + ' is ' + getWarpLinkFreq(player, gateID))),
-        h('label', { class: 'dlg-question' }, 'Please enter the new frequency : ', input),
+        h('div', { class: 'nx-step-row bd-freq-row' },
+          h('div', { class: 'nx-step-label' }, h('strong', null, 'New frequency'), h('span', null, 'A number from 0 to 9999')),
+          h('div', { class: 'nx-stepper' },
+            h('button', { type: 'button', 'aria-label': 'One lower', onclick: () => bump(-1) }, '−'),
+            input,
+            h('button', { type: 'button', 'aria-label': 'One higher', onclick: () => bump(1) }, '+'))),
+        h('p', { class: 'nx-sub' }, own
+          ? 'This is our device: any empire that knows or guesses this number can use it too.'
+          : 'This device belongs to ' + empireName(getStatus(gateID)) + ': we can use it only while our number is the one they have set.'),
         err,
       ),
+      width: 'min(96vw, 30rem)',
+      focus: input,
       buttons: [
         {
-          label: 'OK',
+          label: 'Set frequency',
           kind: 'primary',
           action: () => {
             // Val(Response,NewFreq,Error)
-            const s = input.value;
-            const n = /^ *[+-]?\d+$/.test(s) ? Number(s) : NaN;
+            const n = typed();
             if (Number.isNaN(n) || n < 0 || n > 9999) {
               err.textContent = 'Frequency must be between 0 and 9999.';
               input.select();
@@ -317,26 +497,30 @@ export async function warpLinkFrequencyCommand(ui: UIContext): Promise<void> {
     } else {
       lines.push('If this is not the same frequency that ' + empireName(getStatus(gateID)) + ' has configured, we will still not be able to use this device.');
     }
-    await notice(lines, 'Warp Link Frequency');
+    await notice(lines, 'Warp link frequency');
   }
 }
 
 /* ------------------------------------------------------------------------- */
 
-/** The checks of MSCCOMM.PAS GetBaseToDestroy; null when the object may be destroyed. */
-function destroyError(player: Empire, objID: IDNumber): string | null {
-  if (getStatus(objID) !== player) {
-    return '"' + upFirst(objectName(player, objID, ShortFormat)) + '" is not a part of ' + empireName(player) + ', ' + myLord(player) + '.';
-  }
-  if ((objID.objTyp !== Base || getBaseType(objID) === cmp) && objID.objTyp !== Gate) {
-    return myLord(player) + ', only bases, and stargates can be destroyed.';
-  }
-  return null;
+/**
+ * The checks of MSCCOMM.PAS GetBaseToDestroy: the object must be part of the player's empire
+ * ('"X" is not a part of …') and be a base other than an industrial complex, or a stargate
+ * ('…only bases, and stargates can be destroyed.'). Only objects that pass are offered, so the
+ * error lines (and the random title MyLord draws for each) are never needed.
+ */
+function mayDestroy(player: Empire, objID: IDNumber): boolean {
+  if (getStatus(objID) !== player) return false;
+  if ((objID.objTyp !== Base || getBaseType(objID) === cmp) && objID.objTyp !== Gate) return false;
+  return true;
 }
 
-/** GetBaseToDestroy: 'What object do you wish to destroy? ' Resolves null on abort. */
+/**
+ * GetBaseToDestroy: 'What object do you wish to destroy? ' — the player's bases and gates that
+ * pass the original's checks, as a list. Resolves null on abort or when there is nothing to list.
+ */
 async function getBaseToDestroy(ui: UIContext, player: Empire): Promise<IDNumber | null> {
-  const question = 'What object do you wish to destroy? ';
+  const question = 'What object do you wish to destroy?';
   const candidates: IDNumber[] = [];
   for (let i = 1; i <= MaxNoOfStarbases; i++) {
     if (G.setOfStarbasesOf[player].has(i)) candidates.push(id(Base, i));
@@ -344,21 +528,45 @@ async function getBaseToDestroy(ui: UIContext, player: Empire): Promise<IDNumber
   for (let i = 1; i <= MaxNoOfStargates; i++) {
     if (G.setOfActiveGates.has(i)) candidates.push(id(Gate, i));
   }
-  const valid = candidates.filter((c) => destroyError(player, c) === null);
+  const valid = candidates.filter((c) => mayDestroy(player, c));
 
-  let objID: IDNumber | null;
+  let objID: IDNumber | null = null;
   if (valid.length > 0) {
     const selected = ui.selection?.id ?? EmptyQuadrant;
-    const sel = await choose('Self-Destruct', valid.map((c) => ({
-      label: upFirst(objectName(player, c, LongFormat)),
-      detail: getCoordName(getCoord(c)),
-    })), {
-      intro: [question],
-      initial: Math.max(0, valid.findIndex((c) => sameID(c, selected))),
+    let handle: DialogHandle<IDNumber | false> | null = null;
+    let focus: HTMLElement | undefined;
+    const list = h('div', { class: 'nx-list' });
+    for (const c of valid) {
+      const isBase = c.objTyp === Base;
+      const row = listRow({
+        title: upFirst(objectName(player, c, LongFormat)),
+        sub: (isBase ? upFirst(ConsName[getBaseType(c)] ?? 'starbase') : gateKind(c)) + ' · sector ' + getCoordName(getCoord(c)),
+        right: isBase ? count(getPopulation(c) * 10) + ' million people' : '',
+        color: empireColor(player),
+        own: true,
+        onClick: () => handle?.close(c),
+      });
+      if (!focus || sameID(c, selected)) focus = row;
+      list.appendChild(row);
+    }
+    handle = openDialogHandle<IDNumber | false>({
+      title: 'Self-destruct',
+      body: h('div', null,
+        h('p', { class: 'nx-sub bd-intro' }, question + ' You will be asked to confirm; nothing is destroyed by choosing.'),
+        list),
+      width: 'min(96vw, 34rem)',
+      focus,
+      buttons: [{ label: 'Cancel', kind: 'cancel', action: () => false }],
     });
-    objID = sel === null ? null : valid[sel];
+    const r = await handle.promise;
+    objID = r === null || r === false ? null : r;
   } else {
-    objID = await ui.pickObject(question, (c) => destroyError(player, c));
+    // Nothing the original's checks would accept: say so instead of asking for an object.
+    // (No MyLord here: the original draws a title only when it rejects a choice.)
+    await notice([
+      'Only bases and stargates can be destroyed.',
+      'We have no command base, fortress, outpost or gate to destroy. (Industrial complexes cannot be destroyed this way.)',
+    ], 'Self-destruct');
   }
   ui.message('');
   ui.error('');
@@ -389,16 +597,9 @@ export async function selfDestructCommand(ui: UIContext): Promise<void> {
   lines.push('Give destruct confirmation?');
 
   // (y/N): the default answer is No; Enter does not confirm.
-  const abortBtn = { label: 'Abort self-destruct', kind: 'cancel' as const, key: 'n', action: () => false };
-  const handle = openDialogHandle<boolean>({
-    title: 'Self-Destruct',
-    body: h('div', { class: 'dlg-text' }, lines.map((l) => h('p', null, l))),
-    class: 'danger',
-    buttons: [{ label: 'Yes, destroy ' + baseN, key: 'y', action: () => true }, abortBtn],
+  const ans = await dangerConfirm({
+    title: 'Self-destruct', lines, yes: 'Yes, destroy ' + baseN, no: 'Abort self-destruct', defaultNo: true,
   });
-  const btns = handle.window.querySelectorAll<HTMLButtonElement>('.dlg-buttons button');
-  btns[btns.length - 1]?.focus();
-  const ans = await handle.promise;
 
   if (ans === true) {
     selfDestructObject(objID);
@@ -412,8 +613,23 @@ export async function selfDestructCommand(ui: UIContext): Promise<void> {
 /* ------------------------------------------------------------------------- */
 
 const Shells: ShellPos[] = [DpSpc, HiOrb, Orbit, SbOrb, Grnd];
-const ShellHeads = ['DeepSp', 'HighOrb', 'Orbit', 'SubOrb', 'Ground'];
-const ShellLong = ['deep space', 'high orbit', 'orbit', 'sub-orbit', 'ground'];
+const ShellName: string[] = [];
+ShellName[DpSpc] = 'Deep space';
+ShellName[HiOrb] = 'High orbit';
+ShellName[Orbit] = 'Orbit';
+ShellName[SbOrb] = 'Sub-orbit';
+ShellName[Grnd] = 'Ground';
+const ShellNote: string[] = [];
+ShellNote[DpSpc] = 'the outermost shell, met first';
+ShellNote[HiOrb] = '';
+ShellNote[Orbit] = '';
+ShellNote[SbOrb] = 'takes whatever is left over';
+ShellNote[Grnd] = 'the last line, on the surface';
+
+/** Only fgt, trn and jtn can be on the ground. */
+function groundAllowed(shpI: ShipTypes): boolean {
+  return shpI === fgt || shpI === trn || shpI === jtn;
+}
 
 /** `PROCEDURE Normalize(VAR Defenses: DefenseDistributionArray)` — mutates `defenses`. */
 function normalize(defenses: DefenseDistributionArray): void {
@@ -473,98 +689,148 @@ function changePercent(text: string, old: number): number {
   return newPercent;
 }
 
-/** `PROCEDURE DefenseCommand`. */
+/**
+ * `PROCEDURE DefenseCommand` — one ship type is open at a time (five shells, a meter that shows
+ * what they add up to); the closed ones summarise their setting, so the list doubles as the
+ * overview of the original's grid.
+ */
 export async function defenseCommand(ui: UIContext): Promise<void> {
   const player = ui.player;
   const defSet = getDefenseSettings(player);
   const dist = defSet.shellDefDist;
 
-  const inputs: HTMLInputElement[][] = [];
-  const totals: HTMLElement[] = [];
-  const err = h('div', { class: 'dlg-error', role: 'alert' });
+  const steppers: Stepper[][] = [];
+  for (const orbI of Shells) steppers[orbI] = [];
+  const heads: HTMLButtonElement[] = [];
+  const bodies: HTMLElement[] = [];
+  const summaries: HTMLElement[] = [];
+  const badges: HTMLElement[] = [];
+  const meters: Meter[] = [];
+  const overall = h('div', { class: 'bd-def-overall', 'aria-live': 'polite' });
+  const err = errorBox();
+  let open: ShipTypes = fgt;
 
-  const preview = (orbI: ShellPos, shpI: ShipTypes): number =>
-    changePercent(inputs[orbI][shpI].value, dist[orbI][shpI]);
-  const paintTotal = (shpI: ShipTypes): void => {
+  const totalOf = (shpI: ShipTypes): number => {
     let total = 0;
-    for (let orbI = DpSpc; orbI <= Grnd; orbI++) total += preview(orbI, shpI);
-    const cell = totals[shpI];
-    cell.textContent = total === 100 ? String(total) : total + ' (must be 100)';
-    cell.className = 'num total ' + (total === 100 ? '' : 'warn');
+    for (let orbI = DpSpc; orbI <= Grnd; orbI++) total += dist[orbI][shpI];
+    return total;
+  };
+  const legal = (shpI: ShipTypes): boolean =>
+    totalOf(shpI) === 100 && (dist[Grnd][shpI] === 0 || groundAllowed(shpI));
+
+  const paintOverall = (): void => {
+    const wrong: string[] = [];
+    for (let shpI = fgt; shpI <= trn; shpI++) {
+      if (!legal(shpI)) wrong.push(cap(ThingNames[shpI]) + ' (' + totalOf(shpI) + '%)');
+    }
+    overall.textContent = wrong.length === 0
+      ? '✓ Every ship type adds up to 100%.'
+      : '⚠ Not yet right: ' + wrong.join(', ') + '.';
+    overall.classList.toggle('bd-warn', wrong.length > 0);
+  };
+  const paint = (shpI: ShipTypes): void => {
+    const total = totalOf(shpI);
+    const parts = Shells.filter((orbI) => dist[orbI][shpI] !== 0).map((orbI) => ShellName[orbI] + ' ' + dist[orbI][shpI] + '%');
+    summaries[shpI].textContent = parts.length ? parts.join(' · ') : 'Nothing assigned';
+    const ok = legal(shpI);
+    badges[shpI].textContent = (ok ? '✓ ' : '⚠ ') + total + '%';
+    badges[shpI].className = 'bd-pill ' + (ok ? 'bd-enough' : 'bd-short');
+    let text: string;
+    if (total === 100) text = 'Adds up to 100%.';
+    else if (total < 100) text = 'Adds up to ' + total + '% — ' + (100 - total) + '% unassigned. “Done” adds the rest to Sub-orbit.';
+    else text = 'Adds up to ' + total + '% — ' + (total - 100) + '% too much. “Done” scales the shares down to fit.';
+    if (dist[Grnd][shpI] !== 0 && !groundAllowed(shpI)) text += ' These ships cannot be on the ground: “Done” moves them to Sub-orbit.';
+    meters[shpI].set(total / 100, text, total > 100);
+    paintOverall();
   };
   /** UpdateLine for every ship type: show the stored values. */
   const paintAll = (): void => {
     for (let shpI = fgt; shpI <= trn; shpI++) {
-      for (let orbI = DpSpc; orbI <= Grnd; orbI++) inputs[orbI][shpI].value = String(dist[orbI][shpI]);
-      paintTotal(shpI);
+      for (const orbI of Shells) steppers[orbI][shpI].set(dist[orbI][shpI]);
+      lockGround(shpI);
+      paint(shpI);
     }
   };
-  const commit = (orbI: ShellPos, shpI: ShipTypes): void => {
-    dist[orbI][shpI] = preview(orbI, shpI);
-    inputs[orbI][shpI].value = String(dist[orbI][shpI]);
-    paintTotal(shpI);
+  /** A ground share that the rules forbid can be removed but not entered. */
+  const lockGround = (shpI: ShipTypes): void => {
+    if (groundAllowed(shpI)) return;
+    const off = dist[Grnd][shpI] === 0;
+    steppers[Grnd][shpI].el.querySelectorAll<HTMLButtonElement | HTMLInputElement>('button, input').forEach((c) => { c.disabled = off; });
+  };
+  const show = (shpI: ShipTypes): void => {
+    open = shpI;
+    for (let s = fgt; s <= trn; s++) {
+      bodies[s].hidden = s !== open;
+      heads[s].setAttribute('aria-expanded', String(s === open));
+      heads[s].parentElement?.classList.toggle('open', s === open);
+    }
   };
 
-  for (const orbI of Shells) inputs[orbI] = [];
-  const tbl = h('table', { class: 'grid defense-grid' });
-  tbl.appendChild(
-    h('tr', null,
-      h('th', { scope: 'col' }, 'Ship type'),
-      Shells.map((orbI) => h('th', { scope: 'col', class: 'num', title: ShellLong[orbI] }, ShellHeads[orbI])),
-      h('th', { scope: 'col', class: 'num' }, '(Total)'),
-    ),
-  );
+  const list = h('div', { class: 'bd-defs' });
   for (let shpI = fgt; shpI <= trn; shpI++) {
     const s = shpI;
-    const tr = h('tr', null, h('th', { scope: 'row' }, ThingNames[s] + ':'));
+    const body = h('div', { class: 'bd-def-body', id: 'bd-def-' + s });
     for (const orbI of Shells) {
-      const inp = h('input', {
-        type: 'text', class: 'num-input', inputMode: 'numeric', maxLength: 8, autocomplete: 'off',
-        'aria-label': ThingNames[s] + ', ' + ShellLong[orbI] + ' (percent)',
-        oninput: () => { err.textContent = ''; paintTotal(s); },
-        onchange: () => commit(orbI, s),
-        onfocus: () => inp.select(),
+      // The value the cell had when typing began: ChangePercent falls back to it.
+      let committed = dist[orbI][s];
+      const st = stepperRow({
+        label: ShellName[orbI],
+        note: orbI === Grnd && !groundAllowed(s) ? 'only fighters, transports and jumptransports' : ShellNote[orbI],
+        min: 0, max: 100, value: dist[orbI][s], step: 5, allLabel: null,
+        onChange: (v) => { dist[orbI][s] = v; err.textContent = ''; paint(s); },
       });
-      inputs[orbI][s] = inp;
-      tr.appendChild(h('td', { class: 'num' }, inp));
+      st.input.setAttribute('aria-label', ThingNames[s] + ', ' + ShellName[orbI].toLowerCase() + ' (percent)');
+      st.input.addEventListener('focus', () => { committed = dist[orbI][s]; st.input.select(); });
+      // Typed text follows the original's ChangePercent (these run after the stepper's own handlers).
+      st.input.addEventListener('input', () => { dist[orbI][s] = changePercent(st.input.value, committed); err.textContent = ''; paint(s); });
+      st.input.addEventListener('blur', () => { st.set(dist[orbI][s]); });
+      steppers[orbI][s] = st;
+      body.appendChild(st.el);
     }
-    const total = h('td', { class: 'num total', 'aria-live': 'polite' });
-    totals[s] = total;
-    tr.appendChild(total);
-    tbl.appendChild(tr);
+    meters[s] = meter(ThingNames[s] + ': share assigned');
+    body.appendChild(meters[s].el);
+
+    summaries[s] = h('span', { class: 'bd-def-sum' });
+    badges[s] = h('span', { class: 'bd-pill' });
+    const head = h('button', {
+      type: 'button', class: 'bd-def-head', 'aria-controls': 'bd-def-' + s,
+      onclick: () => { show(s); head.scrollIntoView({ block: 'nearest' }); },
+    }, h('span', { class: 'bd-def-name' }, h('strong', null, cap(ThingNames[s])), summaries[s]), badges[s]);
+    heads[s] = head;
+    bodies[s] = body;
+    list.appendChild(h('div', { class: 'bd-def' }, head, body));
   }
+  show(open);
   paintAll();
 
   const body = h('div', null,
-    h('div', { class: 'dlg-text' },
-      h('p', null, 'Percentage of each ship type that defends each orbital shell of our worlds.')),
-    h('div', { class: 'build-scroll' }, tbl),
-    err,
-    h('p', { class: 'build-note dim' },
-      'The total for each ship type must be 100, and only fighter squadrons, transports and jumptransports ' +
-      'can be on the ground. Settings that break these rules are normalized: ground percentages that are not ' +
-      'allowed move to SubOrb, a shortfall is added to SubOrb, and an excess is scaled down.'),
+    h('p', { class: 'nx-sub bd-intro' },
+      'Percentage of each ship type that defends each orbital shell of our worlds. Tap a ship type to change it; each must add up to 100%.'),
+    list,
+    stickyFoot(overall, err),
   );
 
   const done = await openDialog<boolean>({
     title: 'Defenses',
     body,
-    width: 'min(96vw, 52rem)',
+    width: 'min(96vw, 36rem)',
+    focus: heads[open],
     buttons: [
       {
         label: 'Done',
         kind: 'primary',
         action: () => {
-          for (let shpI = fgt; shpI <= trn; shpI++) {
-            for (let orbI = DpSpc; orbI <= Grnd; orbI++) commit(orbI, shpI);
-          }
+          const wrong: ShipTypes[] = [];
+          for (let shpI = fgt; shpI <= trn; shpI++) if (!legal(shpI)) wrong.push(shpI);
           // The original's Esc: check, tell, normalize; leave only when nothing was wrong.
           const errorString = checkForIllegalAmounts(dist);
           normalize(dist);
           paintAll();
           if (errorString !== null) {
-            err.textContent = errorString;
-            inputs[DpSpc][fgt].focus();
+            err.textContent = errorString + '. Corrected: ' + wrong.map((w) => ThingNames[w]).join(', ') +
+              '. Check the new figures and press Done again.';
+            if (wrong.length) show(wrong[0]);
+            heads[open].focus();
             return undefined;
           }
           return true;

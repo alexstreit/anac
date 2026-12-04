@@ -1,17 +1,51 @@
-/* Fleet command dialogs (src/ui/commands/fleet.ts). */
-.dist-scroll { overflow-x: auto; max-width: 100%; }
-.dist-scroll table.grid { width: auto; min-width: 100%; }
-.dist-table th[scope='row'] { color: inherit; border-bottom: none; position: static; font-weight: normal; }
-.dist-table th.section { color: var(--white); text-align: left; padding-top: 0.4rem; position: static; }
-.dist-table tr.inert th[scope='row'], .dist-table tr.inert td { color: var(--dim); }
-.dist-table input.num-input { width: 5.5rem; }
-.dist-table input.num-input[aria-invalid='true'] { border-color: var(--lred); }
-.dist-table .abbr { color: var(--dim); margin-left: 0.5rem; }
-.dist-table .quick { display: inline-flex; gap: 0.2rem; }
-.dist-foot { margin: 0.6rem 0 0; display: grid; grid-template-columns: auto 1fr; gap: 0.1rem 0.9rem; }
-.dist-foot dt { color: var(--dim); }
-.dist-foot dd { margin: 0; color: var(--lcyan); }
-.dist-foot dd.bad { color: var(--lred); }
-.dist-help { color: var(--dim); margin: 0.5rem 0 0; max-width: 78ch; }
-.orders-help { margin: 0 0 0.5rem; overflow-x: auto; }
-.refuel-row { display: flex; flex-wrap: wrap; gap: 0.5rem; align-items: center; margin-top: 0.4rem; }
+/* Fleet command forms (src/ui/commands/fleet.ts, fleet-dist.ts). */
+.fl-intro { margin: 0 0 0.4rem; color: var(--text); }
+.fl-preview { margin: 0.35rem 0 0; color: var(--dim); font-size: 0.88em; }
+.fl-preview:empty { display: none; }
+.fl-warn { color: var(--yellow); }
+.fl-warn:not(:empty)::before { content: '⚠ '; }
+
+/* distribution form (deploy, transfer) */
+.fl-dist:focus, .fl-refuel:focus { outline: none; }
+.fl-dist .nx-step-row.inert { opacity: 0.55; }
+.fl-dist .nx-step-label { min-width: 9rem; }
+.fl-dist .nx-stepper button:disabled { cursor: default; }
+.fl-unit { color: var(--dim); font-weight: 400; font-size: 0.8em; }
+.fl-lost { display: block; color: var(--yellow); }
+.fl-reset { margin: 0.5rem 0 0; text-align: right; }
+.fl-link { background: none; border: none; color: var(--accent); text-decoration: underline; cursor: pointer; min-height: 2.75rem; padding: 0 0.4rem; font: inherit; }
+.fl-dist .dlg-error:empty, .fl-refuel .dlg-error:empty { display: none; }
+.fl-dist .dlg-error, .fl-refuel .dlg-error { color: #ff8f8f; font-weight: 600; }
+.fl-dist .dlg-error:not(:empty)::before, .fl-refuel .dlg-error:not(:empty)::before { content: '⚠ '; }
+
+/* "which world or fleet here?" */
+.fl-grounds { display: flex; flex-direction: column; gap: 0.5rem; margin-top: 0.5rem; }
+.fl-ground { min-height: 3.6rem; font: inherit; }
+.fl-ground .nx-row-main span { white-space: normal; }
+.fl-ground:focus-visible, .fl-ex:focus-visible, .fl-code:focus-visible, .fl-link:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+/* refuel */
+.fl-refuel .nx-stats { margin: 0.5rem 0 0.6rem; }
+
+/* fleet orders */
+.fl-exs { display: flex; flex-direction: column; gap: 0.35rem; margin: 0.7rem 0 0.6rem; }
+.fl-ex { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0.15rem 0.7rem; width: 100%; text-align: left; background: var(--panel-2); border: 1px solid var(--line); border-radius: var(--radius); color: var(--dim); padding: 0.5rem 0.7rem; min-height: 2.75rem; cursor: pointer; font: inherit; font-size: 0.88em; }
+.fl-ex:hover, .fl-code:hover { border-color: var(--accent); }
+.fl-ex code, .fl-code code { font-family: var(--mono); color: var(--white); font-size: 1rem; white-space: nowrap; }
+.fl-ex code::before { content: '+ '; color: var(--accent); }
+.fl-codes { display: grid; grid-template-columns: repeat(auto-fill, minmax(9.5rem, 1fr)); gap: 0.35rem; }
+.fl-code { display: flex; align-items: baseline; gap: 0.5rem; text-align: left; background: var(--panel-2); border: 1px solid var(--line); border-radius: 8px; color: var(--dim); padding: 0.4rem 0.6rem; min-height: 2.75rem; cursor: pointer; font: inherit; font-size: 0.85em; }
+.fl-how { margin: 0; padding-left: 1.1rem; color: var(--dim); font-size: 0.9em; }
+.fl-how li { margin-bottom: 0.3rem; }
+/* the compile error under the orders editor */
+.dlg-window:has(.fl-orders-help) .dlg-error { color: #ff8f8f; font-weight: 600; }
+.dlg-window:has(.fl-orders-help) .dlg-error:not(:empty)::before { content: '⚠ '; }
+.dlg-window:has(.fl-orders-help):focus { outline: none; }
+/* Order on screen: the one-line introduction, the editor and its error, then the examples and notes. */
+.dlg-body > div:has(> .fl-orders-help) { display: flex; flex-direction: column; }
+.fl-orders-help { display: contents; }
+.fl-orders-help > .fl-intro { order: 0; }
+.dlg-body > div:has(> .fl-orders-help) > textarea.editor { order: 1; }
+.dlg-body > div:has(> .fl-orders-help) > .dlg-error { order: 2; min-height: 0; margin: 0.3rem 0 0; }
+.fl-orders-help > .fl-exs { order: 3; }
+.fl-orders-help > .nx-details { order: 4; }

@@ -9,13 +9,15 @@
  *
  * The rules (what may be seen of a world or fleet, every formula of the production
  * report, the layout of the status report lines) are the original's. The 80x25
- * screens are replaced by sections, key/value lists and tables; the original's
- * column abbreviations (fgt, ClsAdj, ISSP, ...) are kept as tooltips.
+ * screens are replaced by cards: full words instead of column codes, estimate bands
+ * in words, meters for levels. The original's abbreviations survive as tooltips and
+ * in the "all numbers" tables.
  */
 import './worlds.css';
 import type { UIContext } from '../ctx';
 import { h } from '../dom';
 import { openDialog, showLines } from '../dialogs';
+import { card, section, stat, statGrid, ownerChip, meter, details, cap } from '../next/kit';
 import { G } from '../../engine/state';
 import {
   Empire, IDNumber, XYCoord, WorldClass, WorldTypes, TechLevel, IndusTypes, FleetStatus, FleetTypes,
@@ -48,6 +50,7 @@ import { getIndustrialDistribution, estimatedRange, estimatedDateOfArrival } fro
 import { getFleetDestination } from '../../engine/fleet';
 import { getFleetCode, numberOfCommands, fleetNextStatement } from '../../engine/orders';
 import { displayBackground } from '../../engine/scena';
+import { isspSentence } from './design';
 
 /* ------------------------------------------------------------------ tables */
 
@@ -77,8 +80,8 @@ const ClassName: string[] = [
   'Volcanic',
 ];
 
-/** CLSCOMM.PAS FltStatusName: ARRAY [FleetStatus] OF STRING[18] (trailing blanks dropped) */
-const FltStatusName: string[] = ['at destination', 'In transit (?)', 'out of trillum', 'lost'];
+/** CLSCOMM.PAS FltStatusName: ARRAY [FleetStatus] OF STRING[18] (trailing blanks dropped; "In transit (?)" without its bracket) */
+const FltStatusName: string[] = ['At its destination', 'In transit', 'Out of trillum', 'Lost'];
 
 /** CLSCOMM.PAS FltTypeName: ARRAY [FleetTypes] OF STRING[20] */
 const FltTypeName: string[] = ['Warpfleet', 'Jumpfleet', 'Hunter-Killer Fleet', 'Stealth Fleet', 'Fast-Warp Fleet'];
@@ -90,19 +93,14 @@ const ResAbbr: string[] = [
   'men', 'nnj', 'amb', 'che', 'met', 'sup', 'tri',
 ];
 
-/** Short human labels for the same resources. */
+/** Full names of the same resources. */
 const ResLabel: string[] = [
-  '', 'LAMs', 'Def. satellites', 'GDMs', 'Ion cannons',
+  '', 'LAMs', 'Defense satellites', 'GDMs', 'Ion cannons',
   'Fighters', 'Hunter-killers', 'Jumpships', 'Jumptransports', 'Penetrators', 'Starships', 'Transports',
   'Legions', 'Ninja legions', 'Ambrosia', 'Chemicals', 'Metals', 'Supplies', 'Trillum',
 ];
 
 const IndAbbr: string[] = ['Bio', 'Che', 'Min', 'SY-', 'SY-', 'SY-', 'SY-', 'Sup', 'Tri'];
-const IndLabel: string[] = [
-  'Bio-tech', 'Chemical', 'Mining', 'Shipyard', 'Jumpship yard', 'Starship yard', 'Transport yard', 'Supply', 'Trillum',
-];
-
-const MASK = '????';
 
 /* ----------------------------------------------------------------- helpers */
 
@@ -123,74 +121,67 @@ function popStr(pop: number): string {
   return fix(pop / 100, 2) + ' billion';
 }
 
-/** What the HiLo band stands for (tooltip). */
-function hiLoRange(s: string): string {
-  switch (s.trim()) {
-    case 'no': return '0 to 10';
-    case 'Lo-': return '11 to 25';
-    case 'Lo+': return '26 to 50';
-    case 'Hi-': return '51 to 75';
-    case 'Hi+': return '76 to 100';
-    default: return '';
+function num(n: number): string {
+  return n.toLocaleString('en-US');
+}
+
+/** The HiLo band of the revolution index, in words: [word, tone, the original's code and range]. */
+function moodWord(rev: number): [string, string, string] {
+  switch (hiLo(rev).trim()) {
+    case 'no': return ['Content', 'good', 'Revolution index "no": 0 to 10'];
+    case 'Lo-': return ['Restless', '', 'Revolution index "Lo-": 11 to 25'];
+    case 'Lo+': return ['Unrest', 'warn', 'Revolution index "Lo+": 26 to 50'];
+    case 'Hi-': return ['Serious unrest', 'bad', 'Revolution index "Hi-": 51 to 75'];
+    case 'Hi+': return ['On the brink of revolt', 'bad', 'Revolution index "Hi+": 76 to 100'];
+    default: return ['Unknown', '', ''];
   }
 }
 
-/** What the YesNo estimate stands for (tooltip). */
-function yesNoRange(s: string): string {
-  const t = s.trim();
-  if (t === 'no') return 'none';
-  if (t === 'yes-') return 'estimate: 1 to 500';
-  if (t === 'yes+') return 'estimate: 9501 to 9999';
+/** The YesNo estimate band, in words: [words, the original's code and range]. */
+function estimateWords(n: number): [string, string] {
+  const t = yesNo(n).trim();
+  if (t === 'no') return ['None', '"no": none'];
+  if (t === 'yes-') return ['A few hundred', '"yes-": 1 to 500'];
+  if (t === 'yes+') return ['Over 9,500', '"yes+": 9,501 to 9,999'];
   const m = /^yes(\d)$/.exec(t);
   if (m) {
-    const n = Number(m[1]) * 1000;
-    return 'estimate: ' + String(n - 499) + ' to ' + String(n + 500);
+    const k = Number(m[1]) * 1000;
+    return ['About ' + num(k), '"' + t + '": ' + num(k - 499) + ' to ' + num(k + 500)];
   }
-  return '';
+  return ['Beyond counting', '"----": more than 9,999'];
 }
 
 function resTitle(resI: ResourceTypes): string {
   return ResAbbr[resI] + ': ' + ThingNames[resI];
 }
 
-interface Cell {
-  text: string;
-  title?: string;
-  zero?: boolean;
+/** A stat cell for an exact amount (zeros are dimmed). */
+function amount(resI: ResourceTypes, n: number): HTMLElement {
+  return stat(ResLabel[resI], num(n), n === 0 ? 'cu-zero' : '', resTitle(resI));
 }
 
-function numCell(n: number): Cell {
-  return { text: String(n), zero: n === 0 };
+/** A stat cell for an adviser's estimate. */
+function estimate(resI: ResourceTypes, n: number): HTMLElement {
+  const [words, code] = estimateWords(n);
+  return stat(ResLabel[resI], words, n === 0 ? 'cu-zero' : 'cu-est', resTitle(resI) + ' — estimate ' + code);
 }
 
-function section(title: string, ...children: (HTMLElement | null)[]): HTMLElement {
-  return h('section', null, h('h4', null, title), children);
+function note(text: string): HTMLElement {
+  return h('p', { class: 'cu-note' }, text);
 }
 
-/** A key/value list. `abbr` = the original's label, shown as tooltip. */
-function kvList(rows: [label: string, abbr: string, value: string | HTMLElement][]): HTMLElement {
-  const dl = h('dl', { class: 'kv' });
-  for (const [label, abbr, value] of rows) {
-    dl.appendChild(h('dt', abbr ? { title: abbr } : null, label));
-    dl.appendChild(h('dd', null, value));
-  }
-  return dl;
+function sub(title: string): HTMLElement {
+  return h('h5', { class: 'cu-subhead' }, title);
 }
 
-/** A wrapping grid of labelled values for a run of resources. */
-function statGrid(items: { res: ResourceTypes; cell: Cell }[]): HTMLElement {
-  const dl = h('dl', { class: 'cu-stats' });
-  for (const it of items) {
-    dl.appendChild(
-      h(
-        'div',
-        null,
-        h('dt', { title: resTitle(it.res) }, ResLabel[it.res]),
-        h('dd', { class: it.cell.zero ? 'cu-zero' : '', title: it.cell.title ?? null }, it.cell.text),
-      ),
-    );
-  }
-  return dl;
+/** A card with a section heading. */
+function block(title: string, ...children: (Node | null | false)[]): HTMLElement {
+  return card(section(title), ...children);
+}
+
+/** Name of an industry for a heading ("Ship yards", "Food factories"). */
+function indusLabel(indI: IndusTypes): string {
+  return cap(IndusNames[indI]);
 }
 
 interface Col {
@@ -200,12 +191,12 @@ interface Col {
 interface Row {
   label: string;
   title: string;
-  cells: (Cell | null)[];
+  cells: (string | null)[];
 }
 
-/** A table with a row per item; scrolls sideways when too wide. */
+/** A plain table with a row per item; scrolls sideways inside its own box when too wide. */
 function dataTable(caption: string, first: string, cols: Col[], rows: (Row | string)[]): HTMLElement {
-  const t = h('table', { class: 'grid', 'aria-label': caption });
+  const t = h('table', { class: 'cu-table', 'aria-label': caption });
   const head = h('tr', null, h('th', { scope: 'col' }, first));
   for (const c of cols) head.appendChild(h('th', { scope: 'col', class: 'num', title: c.title }, c.label));
   t.appendChild(h('thead', null, head));
@@ -216,14 +207,11 @@ function dataTable(caption: string, first: string, cols: Col[], rows: (Row | str
       continue;
     }
     const tr = h('tr', null, h('th', { scope: 'row', title: r.title }, r.label));
-    for (const c of r.cells) {
-      if (c === null) tr.appendChild(h('td', { class: 'num cu-zero' }, ''));
-      else tr.appendChild(h('td', { class: 'num' + (c.zero ? ' cu-zero' : ''), title: c.title ?? null }, c.text));
-    }
+    for (const c of r.cells) tr.appendChild(h('td', { class: 'num' + (c === null || c === '0' ? ' cu-zero' : '') }, c ?? ''));
     body.appendChild(tr);
   }
   t.appendChild(body);
-  return h('div', { class: 'cu-scroll' }, t);
+  return h('div', { class: 'cu-scroll', tabIndex: 0, role: 'group', 'aria-label': caption }, t);
 }
 
 /* ------------------------------------------------------------ GetBasicInfo */
@@ -409,9 +397,37 @@ function getProductionInfo(player: Empire, obj: IDNumber): ProductionInfo {
 }
 
 /** DisplayProdInfo: amounts above MaxResources are printed in thousands ('12K'). */
-function bigCell(n: number): Cell {
-  if (n <= MaxResources) return numCell(n);
-  return { text: String(round(n / 1000)) + 'K', title: String(n) };
+function bigCell(n: number): string {
+  if (n <= MaxResources) return String(n);
+  return String(round(n / 1000)) + 'K';
+}
+
+function trillumReservesStr(triRes: number): string {
+  return num(10 * round(triRes / 100)) + ' thousand KTons';
+}
+
+/** "27 fighter squadrons, 10 transports" */
+function listThings(items: [ResourceTypes, number][]): string {
+  return items.map(([r, n]) => num(n) + ' ' + ThingNames[r]).join(', ');
+}
+
+/** One row with a name, a figure on the right, an optional level meter and lines of plain text. */
+function prodRow(o: {
+  name: string; title?: string; right: string; level?: [have: number, optimum: number, label: string];
+  lines?: (string | null)[]; flags?: string[];
+}): HTMLElement {
+  const row = h('div', { class: 'pr-row' },
+    h('div', { class: 'pr-head' }, h('strong', { title: o.title ?? '' }, o.name), h('span', null, o.right)));
+  if (o.level) {
+    const [have, optimum, label] = o.level;
+    const m = meter(label);
+    m.set(optimum > 0 ? have / optimum : have > 0 ? 1 : 0, '', false);
+    m.el.classList.add('pr-meter');
+    row.appendChild(m.el);
+  }
+  for (const l of o.lines ?? []) if (l) row.appendChild(h('p', { class: 'pr-line' }, l));
+  for (const f of o.flags ?? []) row.appendChild(h('p', { class: 'pr-flag' }, h('span', { 'aria-hidden': 'true' }, '⚠ '), f));
+  return row;
 }
 
 /**
@@ -425,107 +441,187 @@ export function productionElement(ui: UIContext, obj: IDNumber): HTMLElement {
   const root = h('div', { class: 'cu cu-production' });
 
   // DisplayBasicInfo
-  root.appendChild(h('h3', null, 'Production: ' + b.name));
-  const basicRows: [string, string, string | HTMLElement][] = [
-    ['Class', 'Class:', ClassName[b.cls]],
-    ['Type', 'Type:', TypeName[b.typ]],
-    ['Technology', 'Technology:', TechN[b.tech]],
-    ['Population', 'Population:', popStr(b.pop)],
-    ['Efficiency', 'Efficiency:', String(b.eff) + '%'],
-  ];
-  // Additions of this port, from facts the owner already has (the original shows
-  // the addiction on the close-up, the terraforming target when the order is given).
-  basicRows.push(['Ambrosia addiction', 'Amb:', b.ambAdd ? 'yes' : 'no']);
-  if (obj.objTyp === Pln && b.cls === TerCls) {
-    basicRows.push(['Terraforming to', 'target class', ClassName[getTerraformTarget(obj)]]);
-  }
-  root.appendChild(kvList(basicRows));
+  const basics = statGrid(
+    stat('Class', ClassName[b.cls]),
+    stat('Technology', cap(TechN[b.tech])),
+    stat('Population', popStr(b.pop)),
+    stat('Efficiency', String(b.eff) + '%', b.eff < 50 ? 'warn' : ''),
+    // Additions of this port, from facts the owner already has (the original shows
+    // the addiction on the close-up, the terraforming target when the order is given).
+    stat('Ambrosia addiction', b.ambAdd ? 'Addicted' : 'None', b.ambAdd ? 'warn' : ''),
+    obj.objTyp === Pln && b.cls === TerCls ? stat('Terraforming to', ClassName[getTerraformTarget(obj)]) : null,
+    stat('Trillum reserves', trillumReservesStr(p.triRes), '', 'Trillum still in the ground'),
+  );
+  root.appendChild(card(
+    h('div', { class: 'cu-head' }, h('h3', null, cap(b.name)), h('p', { class: 'nx-sub' }, cap(TypeName[b.typ]))),
+    basics,
+  ));
 
   // DisplayIndusInfo
+  const outpostLike = obj.objTyp === Base && getBaseType(obj) !== cmp;
   const syInd = shipYardInd(p.indus);
-  const indRows: Row[] = [];
+  const indCard = block('Industry');
+  indCard.appendChild(note('Each industry grows or shrinks toward its optimum level. The bar shows the present level against the optimum.'));
+  const absent: string[] = [];
+  const indTableRows: Row[] = [];
   for (let indI: IndusTypes = BioInd; indI <= TriInd; indI++) {
     const isSY = indI >= SYGInd && indI <= SYTInd;
-    if (!isSY || indI === syInd) {
-      const abbr = isSY ? 'SY-' + SYLetN[syInd] : IndAbbr[indI];
-      const isspCell: Cell =
-        indI === BioInd || isSY
-          ? { text: '---', title: 'no self-sufficiency setting for this industry', zero: true }
-          : { text: String(round(p.isspIndex[indI] * 100)) };
-      indRows.push({
-        label: IndLabel[indI],
-        title: abbr + ': ' + IndusNames[indI],
-        cells: [
-          isspCell,
-          { text: String(round(p.clsAdj[indI])) },
-          { text: String(round(p.indDist[indI])) },
-          numCell(p.optInd[indI]),
-          numCell(p.indus[indI]),
-        ],
-      });
+    if (isSY && indI !== syInd) continue;
+    const abbr = isSY ? 'SY-' + SYLetN[syInd] : IndAbbr[indI];
+    const hasISSP = !(indI === BioInd || isSY);
+    indTableRows.push({
+      label: indusLabel(indI),
+      title: abbr + ': ' + IndusNames[indI],
+      cells: [
+        hasISSP ? String(round(p.isspIndex[indI] * 100)) : null,
+        String(round(p.clsAdj[indI])),
+        String(round(p.indDist[indI])),
+        String(p.optInd[indI]),
+        String(p.indus[indI]),
+      ],
+    });
+
+    const level = p.indus[indI];
+    const optimum = p.optInd[indI];
+    if (level === 0 && optimum === 0) {
+      absent.push(IndusNames[indI]);
+      continue;
     }
+    // What this industry turns out per year (the Prod column of the original, by industry).
+    const made: [ResourceTypes, number][] = [];
+    if (level > 0) {
+      for (let thgI: ResourceTypes = fgt; thgI <= tri; thgI++) {
+        if (ThgAdj[indI][thgI] === 0) continue;
+        const n = thgI <= trn ? p.sProd[thgI] : p.cProd[thgI];
+        if (n > 0) made.push([thgI, n]);
+      }
+    }
+    const flags: string[] = [];
+    if (level < optimum) flags.push(`Below its optimum by ${optimum - level} level${optimum - level === 1 ? '' : 's'}.`);
+    let issp: string | null = null;
+    if (hasISSP && !outpostLike) {
+      const pct = round(p.isspIndex[indI] * 100);
+      issp = `Self-sufficiency ${pct}%: ${isspSentence(getISSP(obj, indI))}`;
+    }
+    indCard.appendChild(prodRow({
+      name: indusLabel(indI),
+      title: abbr,
+      right: `Level ${level} of ${optimum}` + (level > optimum ? ' (above optimum)' : ''),
+      level: [level, optimum, `${IndusNames[indI]}: level ${level}, optimum ${optimum}`],
+      lines: [
+        made.length ? `${isSY ? 'Builds' : 'Makes'} each year: ${listThings(made)}.` : level > 0 ? 'Turns out nothing at present.' : 'Not yet built up.',
+        issp,
+      ],
+      flags,
+    }));
   }
-  root.appendChild(
-    section(
-      'Industry',
+  if (absent.length) indCard.appendChild(note('No ' + absent.join(', no ') + ' on this world.'));
+  root.appendChild(indCard);
+
+  // DisplayProdInfo: cargo
+  const flow = block('Stock and yearly flow');
+  flow.appendChild(note('Used = raw materials for what is built, supplies for the population and ambrosia for addicts.'));
+  for (let carI: ResourceTypes = men; carI <= tri; carI++) {
+    const have = p.cargo[carI];
+    const prod = p.cProd[carI];
+    const cons = p.cCons[carI];
+    const flags: string[] = [];
+    if (cons > prod) {
+      flags.push(cons > prod + have
+        ? `Short: needs ${num(cons - prod)} more a year than it makes, and the stock does not cover it.`
+        : `Uses ${num(cons - prod)} more a year than it makes; the difference comes out of the stock.`);
+    }
+    const parts: string[] = [];
+    if (prod > 0) parts.push(`makes ${num(prod)}`);
+    if (cons > 0) parts.push(`uses ${num(cons)}`);
+    flow.appendChild(prodRow({
+      name: ResLabel[carI],
+      title: resTitle(carI),
+      right: `${num(have)} in stock`,
+      lines: [parts.length ? cap(parts.join(', ')) + ' a year' + (prod > 0 && cons > 0 && prod >= cons ? ` (surplus ${num(prod - cons)})` : '') + '.' : null],
+      flags,
+    }));
+  }
+  root.appendChild(flow);
+
+  // DisplayProdInfo: ships
+  const shipsCard = block('Ships');
+  let anyShip = false;
+  for (let shpI: ResourceTypes = fgt; shpI <= trn; shpI++) {
+    if (p.ships[shpI] === 0 && p.sProd[shpI] === 0) continue;
+    anyShip = true;
+    shipsCard.appendChild(prodRow({
+      name: ResLabel[shpI],
+      title: resTitle(shpI),
+      right: `${num(p.ships[shpI])} here`,
+      lines: [p.sProd[shpI] > 0 ? `Builds ${num(p.sProd[shpI])} a year at the present industry level.` : null],
+    }));
+  }
+  if (!anyShip) shipsCard.appendChild(note('No ships here and none being built.'));
+  root.appendChild(shipsCard);
+
+  // DisplayDefnsInfo
+  const defCard = block('Defenses');
+  defCard.appendChild(note('The garrison builds each defense up to its optimum, which depends on the legions stationed here.'));
+  const noDef: string[] = [];
+  for (let defI: ResourceTypes = LAM; defI <= ion; defI++) {
+    const have = p.defns[defI];
+    const optimum = p.dOpt[defI];
+    if (have === 0 && optimum === 0) {
+      noDef.push(ResLabel[defI]);
+      continue;
+    }
+    defCard.appendChild(prodRow({
+      name: ResLabel[defI],
+      title: resTitle(defI),
+      right: `${num(have)} of ${num(optimum)}`,
+      level: [have, optimum, `${ThingNames[defI]}: ${have} in place, optimum ${optimum}`],
+      lines: [
+        have >= optimum ? 'At or above the optimum; no more are being built.'
+          : p.dProd[defI] > 0 ? `Being built: at most ${num(p.dProd[defI])} a year.` : null,
+      ],
+    }));
+  }
+  if (noDef.length) defCard.appendChild(note('Not built here: ' + noDef.join(', ') + '.'));
+  root.appendChild(defCard);
+
+  // The original's three tables, complete.
+  root.appendChild(details('All numbers', () => {
+    const prodRows: (Row | string)[] = ['Ships'];
+    for (let shpI: ResourceTypes = fgt; shpI <= trn; shpI++) {
+      prodRows.push({ label: ResLabel[shpI], title: resTitle(shpI), cells: [String(p.ships[shpI]), String(p.sProd[shpI]), null] });
+    }
+    prodRows.push('Troops and cargo');
+    for (let carI: ResourceTypes = men; carI <= tri; carI++) {
+      prodRows.push({ label: ResLabel[carI], title: resTitle(carI), cells: [String(p.cargo[carI]), bigCell(p.cProd[carI]), bigCell(p.cCons[carI])] });
+    }
+    const defRows: Row[] = [];
+    for (let defI: ResourceTypes = LAM; defI <= ion; defI++) {
+      defRows.push({ label: ResLabel[defI], title: resTitle(defI), cells: [String(p.defns[defI]), String(p.dOpt[defI]), String(p.dProd[defI])] });
+    }
+    return h('div', null,
+      sub('Industry'),
       dataTable('Industry', 'Industry', [
         { label: 'Self-suff. %', title: 'ISSP: industrial self-sufficiency percentage' },
         { label: 'Class adj. %', title: 'ClsAdj: % of industry that is effective on this class of world' },
-        { label: 'Distribution %', title: 'Dist: optimum industrial distribution' },
+        { label: 'Share %', title: 'Dist: optimum industrial distribution' },
         { label: 'Optimum', title: 'Opt: optimum industry level' },
         { label: 'Level', title: 'Indus: current industry level' },
-      ], indRows),
-    ),
-  );
-
-  // DisplayProdInfo
-  const prodRows: (Row | string)[] = ['Ships'];
-  for (let shpI: ResourceTypes = fgt; shpI <= trn; shpI++) {
-    prodRows.push({
-      label: ResLabel[shpI],
-      title: resTitle(shpI),
-      cells: [numCell(p.ships[shpI]), numCell(p.sProd[shpI]), null],
-    });
-  }
-  prodRows.push('Troops and cargo');
-  for (let carI: ResourceTypes = men; carI <= tri; carI++) {
-    prodRows.push({
-      label: ResLabel[carI],
-      title: resTitle(carI),
-      cells: [numCell(p.cargo[carI]), bigCell(p.cProd[carI]), bigCell(p.cCons[carI])],
-    });
-  }
-  root.appendChild(
-    section(
-      'Production and consumption per year',
+      ], indTableRows),
+      note('Class adj. = how effective the industry is on this class of world; Share = its part of the optimum distribution.'),
+      sub('Production and consumption per year'),
       dataTable('Production and consumption', 'Item', [
-        { label: 'Available', title: 'Avail: on the world now' },
-        { label: 'Production', title: 'Prod: produced per year at the current industry levels' },
-        { label: 'Consumption', title: 'Cons: consumed per year (raw materials, supplies for the population, ambrosia for addicts)' },
+        { label: 'In stock', title: 'Avail: on the world now' },
+        { label: 'Made', title: 'Prod: produced per year at the current industry levels' },
+        { label: 'Used', title: 'Cons: consumed per year (raw materials, supplies for the population, ambrosia for addicts)' },
       ], prodRows),
-      kvList([['Trillum reserves', 'Trillum reserves:', String(10 * round(p.triRes / 100)) + ' thousand KTons']]),
-    ),
-  );
-
-  // DisplayDefnsInfo
-  const defRows: Row[] = [];
-  for (let defI: ResourceTypes = LAM; defI <= ion; defI++) {
-    defRows.push({
-      label: ResLabel[defI],
-      title: resTitle(defI),
-      cells: [numCell(p.defns[defI]), numCell(p.dOpt[defI]), numCell(p.dProd[defI])],
-    });
-  }
-  root.appendChild(
-    section(
-      'Defenses',
+      sub('Defenses'),
       dataTable('Defenses', 'Defense', [
-        { label: 'Available', title: 'Avail: in place now' },
+        { label: 'In place', title: 'Avail: in place now' },
         { label: 'Optimum', title: 'Opt: the level the garrison builds up to' },
-        { label: 'Production', title: 'Prod: most that can be built per year' },
-      ], defRows),
-    ),
-  );
+        { label: 'Per year', title: 'Prod: most that can be built per year' },
+      ], defRows));
+  }));
 
   return root;
 }
@@ -535,10 +631,12 @@ export async function productionCom(ui: UIContext, obj: IDNumber): Promise<void>
   const el = productionElement(ui, obj);
   ui.message('');
   ui.error('');
-  await showLines('Production', el, { width: 'min(94vw, 46rem)' });
+  await showLines('Production', el, { width: 'min(94vw, 40rem)' });
 }
 
 /* --------------------------------------------------------------- CloseUpCom */
+
+const ESTIMATE_NOTE = 'These are your advisers’ estimates, not exact counts.';
 
 /** DisplayFleetInfo + DisplayFleetComplement. */
 function fleetCloseUp(player: Empire, fltID: IDNumber): HTMLElement {
@@ -553,10 +651,10 @@ function fleetCloseUp(player: Empire, fltID: IDNumber): HTMLElement {
   const resource: ResourceArray = getResources(fltID);
   const emp = getStatus(fltID);
   const isScouted = scouted(player, fltID);
+  const own = emp === player;
 
   const root = h('div', { class: 'cu cu-fleet' });
-  root.appendChild(h('h3', null, 'Close Up: ' + nameStr));
-  if (isScouted) root.appendChild(h('p', { class: 'cu-sub' }, FltTypeName[fltType] + ' · ' + empireName(emp)));
+  const UNKNOWN = 'Unknown';
 
   // PASCAL-BUG (kept): positions are named with GetName(Emp,...), Emp being the fleet's
   // owner, so a foreign fleet's sectors are named with its owner's list of names.
@@ -564,51 +662,64 @@ function fleetCloseUp(player: Empire, fltID: IDNumber): HTMLElement {
   const position = getName(emp, posLoc, ShortFormat);
 
   let status: string;
-  if (emp === player) {
-    if (fltStatus === FInTrans) status = 'In transit (' + String(eda) + ')';
-    else status = FltStatusName[fltStatus];
-  } else if (isScouted) status = FltStatusName[fltStatus];
-  else status = '(unknown)';
+  if (own || isScouted) status = FltStatusName[fltStatus];
+  else status = UNKNOWN;
 
   let destination: string;
-  if (emp === player) destination = getName(emp, loc(destXY, EmptyQuadrant), ShortFormat);
+  if (own) destination = getName(emp, loc(destXY, EmptyQuadrant), ShortFormat);
   else if (fltStatus === FReady && isScouted) destination = getName(emp, posLoc, ShortFormat);
-  else destination = '(unknown)';
+  else destination = UNKNOWN;
 
-  const rangeStr = emp === player ? String(range) : '(unknown)';
-
-  const rows: [string, string, string | HTMLElement][] = [
-    ['Position', 'Position:', position],
-    ['Status', 'Status: the number in brackets is the estimated years until arrival', status],
-    ['Destination', 'Destination:', destination],
-    ['Range', 'Range: years of flight the fuel on board lasts', rangeStr],
-  ];
-  if (emp === player) {
+  const journey = statGrid(
+    stat('Where it is', position, '', 'Position'),
+    stat('Where it is going', destination, '', 'Destination'),
+    stat('Status', status),
+    // The original prints the estimate in brackets after "In transit", for the owner only.
+    own && fltStatus === FInTrans
+      ? stat('Arrives', eda <= 0 ? 'This year' : `In ${eda} year${eda === 1 ? '' : 's'}`, '', 'Estimated years until arrival')
+      : null,
+    stat('Range', own ? `${range} year${range === 1 ? '' : 's'} of flight` : UNKNOWN, '', 'Years of flight the fuel on board lasts'),
+  );
+  const journeyCard = block('Journey', journey);
+  if (own) {
     // Additions of this port for the owner's own fleets (nothing a foreign empire could learn).
     const sh: ShipArray = newResArray();
     for (let resI: ResourceTypes = fgt; resI <= trn; resI++) sh[resI] = resource[resI];
-    rows.push(['Fuel', 'fuel on board / fuel capacity', String(round(getFleetFuel(fltID))) + ' of ' + String(round(fuelCapacity(sh)))]);
+    const fuel = round(getFleetFuel(fltID));
+    const capacity = round(fuelCapacity(sh));
+    const m = meter('Fuel on board');
+    m.set(capacity > 0 ? fuel / capacity : 0, `Fuel: ${num(fuel)} of ${num(capacity)} on board`, false);
+    journeyCard.appendChild(m.el);
     const n = numberOfCommands(getFleetCode(fltID));
     const next = fleetNextStatement(fltID);
-    rows.push(['Orders', 'standing orders', n === 0 || next === 0 ? 'none' : 'statement ' + String(next) + ' of ' + String(n) + ' is next']);
+    journeyCard.appendChild(h('p', { class: 'cu-line' },
+      h('span', null, 'Standing orders: '),
+      n === 0 ? 'none.' : next === 0 ? `${n} step${n === 1 ? '' : 's'}, none left to carry out.` : `step ${next} of ${n} is next.`));
   }
-  root.appendChild(kvList(rows));
+
+  root.appendChild(card(
+    h('div', { class: 'cu-head nx-card-head' },
+      h('div', null, h('h3', null, cap(nameStr)), h('p', { class: 'nx-sub' }, isScouted ? FltTypeName[fltType] : 'Fleet')),
+      isScouted ? ownerChip(emp, player) : null),
+  ));
+  root.appendChild(journeyCard);
 
   // DisplayFleetComplement
-  const level = (resI: ResourceTypes): Cell => {
-    if (emp === player) return numCell(resource[resI]);
-    if (scouted(player, fltID) && resI >= fgt && resI <= trn) {
-      const s = yesNo(resource[resI]);
-      return { text: s.trim(), title: yesNoRange(s), zero: resource[resI] === 0 };
-    }
-    return { text: MASK, title: 'unknown' };
-  };
-  const shipItems: { res: ResourceTypes; cell: Cell }[] = [];
-  for (let resI: ResourceTypes = fgt; resI <= trn; resI++) shipItems.push({ res: resI, cell: level(resI) });
-  const cargoItems: { res: ResourceTypes; cell: Cell }[] = [];
-  for (let resI: ResourceTypes = men; resI <= tri; resI++) cargoItems.push({ res: resI, cell: level(resI) });
-  root.appendChild(section('Ships', statGrid(shipItems)));
-  root.appendChild(section('Troops and cargo', statGrid(cargoItems)));
+  const comp = block('Complement');
+  if (own) {
+    const ships = statGrid();
+    for (let resI: ResourceTypes = fgt; resI <= trn; resI++) ships.appendChild(amount(resI, resource[resI]));
+    const cargo = statGrid();
+    for (let resI: ResourceTypes = men; resI <= tri; resI++) cargo.appendChild(amount(resI, resource[resI]));
+    comp.append(sub('Ships'), ships, sub('Troops and cargo'), cargo);
+  } else if (isScouted) {
+    const ships = statGrid();
+    for (let resI: ResourceTypes = fgt; resI <= trn; resI++) ships.appendChild(estimate(resI, resource[resI]));
+    comp.append(sub('Ships'), ships, note(ESTIMATE_NOTE), sub('Troops and cargo'), note('Unknown — what a foreign fleet carries cannot be seen.'));
+  } else {
+    comp.append(note('Unknown — this fleet has not been scouted.'));
+  }
+  root.appendChild(comp);
   return root;
 }
 
@@ -620,79 +731,70 @@ function worldCloseUp(player: Empire, obj: IDNumber): HTMLElement {
   const cargo = getCargo(obj);
   const emp = getStatus(obj);
   const isScouted = scouted(player, obj);
+  const own = emp === player;
 
   const root = h('div', { class: 'cu cu-world' });
 
   // DisplayBasicInfo: the designation is always shown, the owner only if known.
-  root.appendChild(h('h3', null, 'Close Up: ' + b.name));
-  root.appendChild(
-    h('p', { class: 'cu-sub' }, TypeName[b.typ] + (known(player, obj) ? ' · ' + empireName(emp) : '')),
-  );
+  root.appendChild(card(
+    h('div', { class: 'cu-head nx-card-head' },
+      h('div', null, h('h3', null, cap(b.name)), h('p', { class: 'nx-sub' }, cap(TypeName[b.typ]))),
+      known(player, obj) ? ownerChip(emp, player) : null),
+  ));
 
-  const masked = (): HTMLElement => h('span', { class: 'dim', title: 'not scouted' }, MASK);
-  const rows: [string, string, string | HTMLElement][] = [];
+  const overview = block('Overview');
   if (isScouted) {
-    const revStr = hiLo(b.rev);
-    rows.push(
-      ['Class', 'Cls:', ClassName[b.cls]],
-      ['Technology', 'Tech:', TechN[b.tech]],
-      ['Population', 'Pop:', popStr(b.pop)],
-      ['Efficiency', 'Eff:', String(b.eff) + '%'],
-      ['Ambrosia addiction', 'Amb:', b.ambAdd ? 'yes' : 'no'],
-      ['Revolution index', 'Rev:', h('span', { title: hiLoRange(revStr) }, revStr.trim())],
-    );
-    // Addition of this port, for the owner only.
-    if (emp === player && obj.objTyp === Pln && b.cls === TerCls) {
-      rows.push(['Terraforming to', 'target class', ClassName[getTerraformTarget(obj)]]);
-    }
+    const [mood, tone, code] = moodWord(b.rev);
+    overview.appendChild(statGrid(
+      stat('Class', ClassName[b.cls]),
+      stat('Designation', cap(TypeName[b.typ])),
+      stat('Technology', cap(TechN[b.tech])),
+      stat('Population', popStr(b.pop)),
+      stat('Efficiency', String(b.eff) + '%', b.eff < 50 ? 'warn' : ''),
+      stat('Mood', mood, tone, code),
+      stat('Ambrosia addiction', b.ambAdd ? 'Addicted' : 'None', b.ambAdd ? 'warn' : '', 'Special condition'),
+      // Additions of this port, for the owner only (both are on the owner's production report).
+      own && obj.objTyp === Pln && b.cls === TerCls ? stat('Terraforming to', ClassName[getTerraformTarget(obj)]) : null,
+      own ? stat('Trillum reserves', trillumReservesStr(trillumReserves(obj)), '', 'Trillum still in the ground') : null,
+    ));
   } else {
-    rows.push(
-      ['Class', 'Cls:', masked()],
-      ['Technology', 'Tech:', masked()],
-      ['Population', 'Pop:', masked()],
-      ['Efficiency', 'Eff:', masked()],
-      ['Ambrosia addiction', 'Amb:', masked()],
-      ['Revolution index', 'Rev:', masked()],
-    );
+    overview.appendChild(statGrid(stat('Designation', cap(TypeName[b.typ]))));
+    overview.appendChild(note('Unknown: class, technology, population, efficiency, mood and ambrosia addiction. This world has not been scouted.'));
   }
-  root.appendChild(kvList(rows));
+  root.appendChild(overview);
 
-  // DisplayMilitaryInfo.DisplayLevel
-  const level = (n: number): Cell => {
-    if (emp === player) return numCell(n);
-    if (scouted(player, obj)) {
-      const s = yesNo(n);
-      return { text: s.trim(), title: yesNoRange(s), zero: n === 0 };
-    }
-    return { text: MASK, title: 'not scouted' };
-  };
-  const shipItems: { res: ResourceTypes; cell: Cell }[] = [];
-  for (let resI: ResourceTypes = fgt; resI <= trn; resI++) shipItems.push({ res: resI, cell: level(ships[resI]) });
-  const troopItems: { res: ResourceTypes; cell: Cell }[] = [];
-  for (let resI: ResourceTypes = men; resI <= nnj; resI++) troopItems.push({ res: resI, cell: level(cargo[resI]) });
-  const defItems: { res: ResourceTypes; cell: Cell }[] = [];
-  for (let resI: ResourceTypes = LAM; resI <= ion; resI++) defItems.push({ res: resI, cell: level(defns[resI]) });
+  // DisplayMilitaryInfo.DisplayLevel: exact for the owner, an estimate band if scouted, else unknown.
+  const forces = block('Forces');
+  if (own || isScouted) {
+    const cell = own ? amount : estimate;
+    const shipGrid = statGrid();
+    for (let resI: ResourceTypes = fgt; resI <= trn; resI++) shipGrid.appendChild(cell(resI, ships[resI]));
+    const troopGrid = statGrid();
+    for (let resI: ResourceTypes = men; resI <= nnj; resI++) troopGrid.appendChild(cell(resI, cargo[resI]));
+    const defGrid = statGrid();
+    for (let resI: ResourceTypes = LAM; resI <= ion; resI++) defGrid.appendChild(cell(resI, defns[resI]));
+    forces.append(sub('Ships'), shipGrid, sub('Troops'), troopGrid, sub('Defenses'), defGrid);
+    if (!own) forces.appendChild(note(ESTIMATE_NOTE));
+  } else {
+    forces.appendChild(note('Unknown — ships, troops and defenses cannot be told until the world is scouted.'));
+  }
+  root.appendChild(forces);
 
   // DisplayCargoInfo: only the owner sees the cargo.
-  const cargoItems: { res: ResourceTypes; cell: Cell }[] = [];
-  for (let carI: ResourceTypes = amb; carI <= tri; carI++) {
-    cargoItems.push({ res: carI, cell: emp === player ? numCell(cargo[carI]) : { text: MASK, title: 'unknown' } });
+  const stock = block('Stockpile');
+  if (own) {
+    const grid = statGrid();
+    for (let carI: ResourceTypes = amb; carI <= tri; carI++) grid.appendChild(amount(carI, cargo[carI]));
+    stock.appendChild(grid);
+  } else {
+    stock.appendChild(note('Unknown — only a world’s owner knows what is in its stores.'));
   }
-
-  root.appendChild(section('Ships', statGrid(shipItems)));
-  root.appendChild(section('Troops', statGrid(troopItems)));
-  root.appendChild(section('Defenses', statGrid(defItems)));
-  root.appendChild(section('Cargo', statGrid(cargoItems)));
-  if (emp !== player && isScouted) {
-    root.appendChild(
-      h('p', { class: 'cu-note' }, 'Scout estimates: "yes-" is under 500, "yes1" to "yes9" are thousands, "yes+" is over 9500.'),
-    );
-  }
+  root.appendChild(stock);
 
   if (isScouted) {
     const bg = displayBackground(player, obj, false);
     if (bg.found && bg.lines.length > 0) {
-      root.appendChild(section('Background', h('pre', { class: 'lines cu-background' }, bg.lines.join('\n'))));
+      root.appendChild(block('Background', h('p', { class: 'cu-background' }, bg.lines.join('\n'))));
     }
   }
   return root;
@@ -712,7 +814,7 @@ export async function closeUpCom(ui: UIContext, obj: IDNumber): Promise<void> {
   const el = closeUpElement(ui, obj);
   ui.message('');
   ui.error('');
-  await showLines('Close Up', el, { width: 'min(94vw, 46rem)' });
+  await showLines('Full report', el, { width: 'min(94vw, 40rem)' });
 }
 
 /* -------------------------------------------------------------------- NAMES */
@@ -854,6 +956,8 @@ function downloadText(filename: string, text: string): void {
 }
 
 /**
+
+/**
  * NAMES.PAS StatusHardcopy. The original printed the report; here the same text
  * is shown and can be downloaded as a text file (or printed from there).
  */
@@ -861,27 +965,39 @@ export async function statusHardcopy(ui: UIContext): Promise<void> {
   const player = ui.player;
   const lines = statusReportLines(player);
 
-  const legend = h(
-    'p',
-    { class: 'cu-note' },
-    'Your worlds first (capital at the top), then every other world you have scouted. ' +
-      'Amounts are in hundreds ("++" = 10,000 or more). For foreign worlds: "no" = none, ' +
-      '"y3" = about 3,000, "y+" = over 9,500, "--" = unknown.',
-  );
+  const key = (code: string, text: string): HTMLElement => h('li', null, h('code', null, code), ' ', text);
+  const legend = details('How to read this report', () => h('div', { class: 'cu-legend' },
+    h('p', null, 'Your worlds come first (the capital at the top), then every other world you have scouted. Amounts are in hundreds.'),
+    h('ul', null,
+      key('Sta', 'owner'), key('C T Tl', 'class, designation, technology level'), key('Pop', 'population in billions'),
+      key('am ch mt sp tr', 'ambrosia, chemicals, metals, supplies, trillum'),
+      key('MN NJ', 'legions, ninja legions'),
+      key('FT HK JM JT PN ST TN', 'fighters, hunter-killers, jumpships, jumptransports, penetrators, starships, transports'),
+      key('lm df gd in', 'LAMs, defense satellites, GDMs, ion cannons'),
+      key('++', '10,000 or more'),
+      key('no', 'foreign world: none'), key('y3', 'foreign world: about 3,000 (an estimate)'),
+      key('y+', 'foreign world: over 9,500'), key('--', 'foreign world: unknown'))));
   const report = h('pre', { class: 'lines', tabIndex: 0, 'aria-label': 'Status report' }, lines.join('\n'));
   const fileName =
     (empireName(player).replace(/[^A-Za-z0-9]+/g, '_').replace(/^_+|_+$/g, '') || 'empire') +
     '_status_' + String(G.year) + '.txt';
+  const done = h('div', { class: 'cu-line', role: 'status' });
 
   await openDialog<true>({
     title: empireName(player) + ' status: ' + String(G.year),
-    body: h('div', { class: 'cu' }, h('div', { class: 'scroll-body status-report' }, report), legend),
-    width: 'min(96vw, 60rem)',
+    body: h('div', { class: 'cu' },
+      note('The report is a wide table: swipe it sideways, or download it to read or print elsewhere.'),
+      h('div', { class: 'status-report', tabIndex: -1 }, report),
+      legend,
+      done),
+    width: 'min(96vw, 46rem)',
+    class: 'nx-sheet-dialog',
     buttons: [
       {
-        label: 'Download as text file',
+        label: 'Download (.txt)',
         action: () => {
           downloadText(fileName, lines.join('\r\n') + '\r\n');
+          done.textContent = 'Saved as ' + fileName + '.';
           return undefined;
         },
       },

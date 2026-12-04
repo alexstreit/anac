@@ -1,31 +1,52 @@
-/* Close-up / production displays and the status report (commands/worlds.ts). */
+/* Full report / production / status report (commands/worlds.ts). */
 .cu { min-width: 0; }
-.cu h3 { margin: 0.1rem 0 0.1rem; color: var(--white); font-size: 1em; }
-.cu h4 { margin: 0.7rem 0 0.2rem; color: var(--accent); font-size: 1em; font-weight: normal; }
-.cu .cu-sub { margin: 0 0 0.4rem; color: var(--text); }
-.cu .cu-note { margin: 0.3rem 0 0; color: var(--dim); font-size: 0.9em; }
-.cu abbr, .cu [title] { text-decoration: none; }
-.cu abbr[title] { border-bottom: 1px dotted var(--dgray); cursor: help; }
-.cu .kv dt { white-space: nowrap; }
+.cu .nx-card > .nx-sec:first-child { margin-top: 0; }
+.cu .nx-card > .nx-stats:first-child { margin-top: 0; }
+.cu .cu-head h3 { overflow-wrap: anywhere; }
+/* two columns on a phone: the longest labels ("Jumptransports", "Defense satellites") must fit */
+.cu .nx-stats { grid-template-columns: repeat(auto-fill, minmax(7.8rem, 1fr)); }
+.cu .nx-stat strong { overflow-wrap: anywhere; }
+.cu .nx-stat strong.cu-zero { color: var(--dim); font-weight: 400; }
+.cu .nx-stat strong.cu-est { font-size: 0.95em; }
+.cu .cu-subhead { margin: 0.8rem 0 0; color: var(--text); font-size: 0.9em; font-weight: 600; }
+.cu .cu-subhead + .nx-stats { margin-top: 0.35rem; }
+.cu .nx-sec + .cu-subhead { margin-top: 0; }
+.cu .cu-note { margin: 0.45rem 0 0; color: var(--dim); font-size: 0.88em; }
+.cu .nx-sec + .cu-note { margin-top: 0; }
+.cu .cu-line { margin: 0.5rem 0 0; color: var(--text); font-size: 0.92em; }
+.cu .cu-line span { color: var(--dim); }
+.cu .cu-background { white-space: pre-wrap; margin: 0; color: var(--text); font-size: 0.92em; overflow-wrap: anywhere; }
 
-/* Wrapping grid of label/value cells (ships, cargo, defenses). */
-.cu dl.cu-stats {
-  display: grid; grid-template-columns: repeat(auto-fill, minmax(6.5rem, 1fr));
-  gap: 0.25rem 0.4rem; margin: 0;
-}
-.cu dl.cu-stats > div { border: 1px solid var(--line); background: var(--panel-2); padding: 0.1rem 0.4rem; min-width: 0; }
-.cu dl.cu-stats dt { color: var(--dim); font-size: 0.85em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.cu dl.cu-stats dd { margin: 0; color: var(--white); text-align: right; white-space: nowrap; }
-.cu dl.cu-stats dd.cu-zero { color: var(--dim); }
+/* Inside the selection sheet's "Full report" the summary card above already names the
+   object, and the space is narrow: drop the heading and flatten the cards to sections. */
+.nx-details > .cu > .nx-card:first-child:has(> .cu-head:only-child) { display: none; }
+.nx-details > .cu > .nx-card { background: none; border: none; border-top: 1px solid var(--line); border-radius: 0; padding: 0.7rem 0 0.2rem; margin: 0; }
 
-/* Tables scroll sideways instead of overflowing a narrow dialog / panel. */
-.cu .cu-scroll { overflow-x: auto; max-width: 100%; }
-.cu table.grid { width: auto; min-width: min(100%, 24rem); }
-.cu table.grid th[scope='row'] { position: static; border-bottom: none; color: var(--text); text-align: left; }
-.cu table.grid td.num { color: var(--white); }
-.cu table.grid td.cu-zero { color: var(--dim); }
-.cu table.grid tr.cu-group th { color: var(--accent); padding-top: 0.35rem; border-bottom: none; position: static; }
-.cu pre.cu-background { white-space: pre-wrap; margin: 0; color: var(--text); }
+/* Production rows: name + figure, level bar, plain-language lines. */
+.pr-row { padding: 0.55rem 0; border-top: 1px solid var(--line); }
+.pr-head { display: flex; justify-content: space-between; align-items: baseline; gap: 0.3rem 0.75rem; flex-wrap: wrap; }
+.pr-head strong { color: var(--white); }
+.pr-head span { color: var(--text); font-size: 0.92em; white-space: nowrap; }
+.pr-meter .nx-meter { margin-top: 0.35rem; }
+.pr-meter .nx-meter-text:empty { display: none; }
+.pr-line { margin: 0.3rem 0 0; color: var(--dim); font-size: 0.88em; }
+.pr-flag { margin: 0.3rem 0 0; color: var(--yellow); font-size: 0.88em; }
+.cu .cu-note + .pr-row { margin-top: 0.55rem; }
 
-.status-report { overflow-x: auto; }
-.status-report pre { white-space: pre; }
+/* The complete tables scroll sideways inside their own box. */
+.cu .cu-scroll { overflow-x: auto; max-width: 100%; margin-top: 0.35rem; border: 1px solid var(--line); border-radius: 8px; }
+.cu-table { border-collapse: collapse; width: 100%; font-size: 0.88em; }
+.cu-table th, .cu-table td { padding: 0.3rem 0.55rem; text-align: left; white-space: nowrap; border-bottom: 1px solid var(--line); font-weight: 400; }
+.cu-table tr:last-child > * { border-bottom: none; }
+.cu-table thead th { color: var(--dim); font-size: 0.9em; }
+.cu-table .num { text-align: right; color: var(--white); font-variant-numeric: tabular-nums; }
+.cu-table thead .num { color: var(--dim); }
+.cu-table td.cu-zero { color: var(--dim); }
+.cu-table tr.cu-group th { color: var(--accent); font-size: 0.9em; }
+
+/* Status report: the fixed-width block scrolls sideways inside its container. */
+.status-report { overflow: auto; max-height: 50vh; border: 1px solid var(--line); border-radius: 8px; background: var(--black); padding: 0.6rem 0.7rem; margin: 0.5rem 0 0.6rem; }
+.status-report pre { white-space: pre; margin: 0; width: max-content; }
+.cu-legend p { margin: 0 0 0.4rem; color: var(--dim); font-size: 0.9em; }
+.cu-legend ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 0.3rem; font-size: 0.9em; }
+.cu-legend code { font-family: var(--mono); color: var(--white); background: var(--black); border-radius: 4px; padding: 0 0.3rem; }
