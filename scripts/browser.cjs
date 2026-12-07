@@ -28,11 +28,11 @@ async function open({ port = 4173, phone = true, scenario = 'Reconstruction: 402
     await page.waitForTimeout(100);
   }
   // number of players (if asked)
-  if (await page.$('.dlg-window input.text-input[maxlength="1"]')) {
+  if (await page.$('.dlg-window .nx-seg input[type=radio]') && !(await page.$('.dlg-window #empire-name'))) {
     await page.click('.dlg-window button.primary');
     await page.waitForTimeout(200);
   }
-  await page.fill('.dlg-window input[type=text]', name);
+  await page.fill('.dlg-window #empire-name', name);
   await page.click('.dlg-window button.primary');
   await page.waitForTimeout(600);
   // yearly report

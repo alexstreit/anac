@@ -13,7 +13,7 @@ import { G, setG, hooks, newGameState, GameState } from '../engine/state';
 import { Empire, Empire1, Empire8 } from '../engine/types';
 import { empireActive, empirePlayer, empireName, myLord } from '../engine/primintr';
 import {
-  readScenarioHeader, startNewGame, ScenarioHeader, NewGameSetup, NewPlayerSetup, DiffStr,
+  readScenarioHeader, startNewGame, ScenarioHeader, NewGameSetup, NewPlayerSetup, DiffStr, RndEmpireName,
 } from '../engine/newgame';
 import { resetEmpiresToMove } from '../engine/environ';
 import {
@@ -22,7 +22,7 @@ import {
 import { rnd } from '../engine/int';
 import { fgt, trn } from '../engine/types';
 import { TechN, TechnologyName, ThingNames } from '../engine/datacnst';
-import { cap, card, section, stat, statGrid } from './next/kit';
+import { cap, card, section, segmented, stat, statGrid } from './next/kit';
 import { ordinal } from './game';
 import { h, clear, pre } from './dom';
 import { choose, confirm, form, notice, openDialog, promptText, showLines, showPages } from './dialogs';
@@ -160,22 +160,27 @@ export class Session implements GameScreenHost {
 
     let n = hd.minPlayers;
     if (!hd.playersFixed) {
-      const c = await promptText(`How many players (${hd.minPlayers}–${hd.maxPlayers})? Players take turns on this device; the remaining empires are run by the computer.`, {
-        title: hd.title || name, value: String(hd.minPlayers), maxLength: 1,
-        validate: (s) => (/^\d$/.test(s.trim()) && +s >= hd.minPlayers && +s <= hd.maxPlayers ? null : `Enter a number from ${hd.minPlayers} to ${hd.maxPlayers}.`),
+      const opts: number[] = [];
+      for (let k = hd.minPlayers; k <= hd.maxPlayers; k++) opts.push(k);
+      const seg = segmented({ label: 'Number of players', options: opts.map(String), value: 0 });
+      const ok = await openDialog<boolean>({
+        title: hd.title || name,
+        width: 'min(96vw, 30rem)',
+        body: h('div', null, seg.el,
+          h('p', { class: 'nx-sub' }, 'Players take turns on this device. The other empires are run by the computer.')),
+        buttons: [
+          { label: 'Next', kind: 'primary', action: () => true },
+          { label: 'Cancel', kind: 'cancel', action: () => false },
+        ],
       });
-      if (c === null) return;
-      n = Number(c);
+      if (!ok) return;
+      n = opts[seg.get()];
     }
     const players: NewPlayerSetup[] = [];
     for (let i = 0; i < n; i++) {
-      const v = await form(n > 1 ? `Player ${i + 1}` : 'Your empire', [
-        { key: 'name', label: 'Name of your empire', type: 'text', maxLength: 32, hint: 'Leave empty for a random name' },
-        { key: 'title', label: 'You are its', type: 'select', options: ['Emperor', 'Empress'] },
-        ...(n > 1 ? [{ key: 'pass', label: 'Password (optional)', type: 'text' as const, maxLength: 8, hint: 'Asked at the start of each of your turns' }] : []),
-      ], { ok: i === n - 1 ? 'Start' : 'Next' });
-      if (!v) return;
-      players.push({ name: String(v.name).trim(), isAnEmpress: v.title === 1, password: String(v.pass ?? '') });
+      const p = await this.empireSetup(n > 1 ? `Player ${i + 1}` : 'Your empire', n > 1, i === n - 1, players.map((x) => x.name));
+      if (!p) return;
+      players.push(p);
     }
     const setup: NewGameSetup = { noOfPlayers: n, players };
 
@@ -208,6 +213,59 @@ export class Session implements GameScreenHost {
     this.saveName = '';
     if (result.reports.length) await showLines('Scenario report', result.reports);
     await this.run();
+  }
+
+  /** Name, title and (for several players) password of one player's empire. */
+  private async empireSetup(title: string, askPassword: boolean, last: boolean, taken: string[]): Promise<NewPlayerSetup | null> {
+    const nameInput = h('input', { type: 'text', class: 'text-input', id: 'empire-name', maxLength: 32, autocomplete: 'off', spellcheck: false, placeholder: 'Type a name or pick one below' });
+    const chips = h('div', { class: 'nx-chips nx-chips-wrap', role: 'group', 'aria-label': 'Suggested names' });
+    const pool = RndEmpireName.filter((x) => !!x && !taken.includes(x));
+    let offset = Math.floor(Math.random() * Math.max(1, pool.length)); // cosmetic only: not the game's dice
+    const paint = (): void => {
+      clear(chips);
+      for (let k = 0; k < 6 && k < pool.length; k++) {
+        const nm = pool[(offset + k) % pool.length];
+        chips.appendChild(h('button', { type: 'button', class: 'nx-chip' + (nameInput.value === nm ? ' on' : ''), onclick: () => { nameInput.value = nm; paint(); } }, nm));
+      }
+      if (pool.length > 6) {
+        chips.appendChild(h('button', { type: 'button', class: 'nx-chip nx-chip-more', onclick: () => { offset = (offset + 6) % pool.length; paint(); } }, 'More names'));
+      }
+    };
+    nameInput.addEventListener('input', paint);
+    paint();
+    const ruler = segmented({ label: 'You rule as', options: ['Emperor', 'Empress'], value: 0 });
+    const pass = h('input', { type: 'text', class: 'text-input', id: 'empire-pass', maxLength: 8, autocomplete: 'off', spellcheck: false });
+    const err = h('div', { class: 'dlg-error', role: 'alert' });
+    const body = h('div', { class: 'nx-setup' },
+      h('label', { class: 'dlg-question', for: 'empire-name' }, 'Name of your empire', nameInput),
+      h('p', { class: 'nx-sub' }, 'Suggestions'),
+      chips,
+      ruler.el,
+      askPassword ? h('label', { class: 'dlg-question', for: 'empire-pass' }, 'Password (optional)', pass) : null,
+      askPassword ? h('p', { class: 'nx-sub' }, 'Asked at the start of each of your turns, so the others cannot peek.') : null,
+      err,
+    );
+    const ok = await openDialog<boolean>({
+      title,
+      body,
+      width: 'min(96vw, 32rem)',
+      buttons: [
+        {
+          label: last ? 'Start' : 'Next', kind: 'primary',
+          action: () => {
+            if (taken.includes(nameInput.value.trim()) && nameInput.value.trim() !== '') {
+              err.textContent = 'Another player already has that name.';
+              return undefined;
+            }
+            return true;
+          },
+        },
+        { label: 'Cancel', kind: 'cancel', action: () => false },
+      ],
+    });
+    if (!ok) return null;
+    // An empty name lets the game choose one at random, as the original did.
+    return { name: nameInput.value.trim(), isAnEmpress: ruler.get() === 1, password: askPassword ? pass.value : '' };
   }
 
   /* ------------------------------------------------------------ load/save */

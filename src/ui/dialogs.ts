@@ -37,6 +37,30 @@ export interface DialogHandle<T> {
   window: HTMLElement;
 }
 
+function touchDevice(): boolean {
+  return typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches;
+}
+
+let keyboardTracked = false;
+/**
+ * Keep dialogs inside the part of the screen that is actually visible: when the
+ * on-screen keyboard opens, the visual viewport shrinks, and the overlay follows
+ * it (see .dlg-overlay), so a bottom sheet sits above the keyboard, not under it.
+ */
+function trackKeyboard(): void {
+  if (keyboardTracked || !window.visualViewport) return;
+  keyboardTracked = true;
+  const vv = window.visualViewport;
+  const apply = (): void => {
+    const root = document.documentElement;
+    root.style.setProperty('--vvh', `${vv.height}px`);
+    root.style.setProperty('--vvtop', `${vv.offsetTop}px`);
+  };
+  vv.addEventListener('resize', apply);
+  vv.addEventListener('scroll', apply);
+  apply();
+}
+
 function modalRoot(): HTMLElement {
   let r = document.getElementById('modal-root');
   if (!r) {
@@ -150,9 +174,24 @@ export function openDialogHandle<T>(opts: DialogOptions<T>): DialogHandle<T> {
   });
 
   root.appendChild(overlay);
+  trackKeyboard();
   const firstInput = win.querySelector<HTMLElement>('input:not([disabled]), select, textarea, [data-autofocus]');
-  (opts.focus ?? firstInput ?? primary ?? win).focus();
-  if (!opts.focus && firstInput instanceof HTMLInputElement && firstInput.type !== 'checkbox') firstInput.select();
+  const typed = (firstInput instanceof HTMLInputElement && !['checkbox', 'radio'].includes(firstInput.type)) || firstInput instanceof HTMLTextAreaElement;
+  if (!opts.focus && typed && touchDevice()) {
+    // On a touch screen, focusing a text field opens the on-screen keyboard at once and
+    // hides half the dialog. Let the player read first and tap the field when ready.
+    win.focus();
+  } else {
+    (opts.focus ?? firstInput ?? primary ?? win).focus();
+    if (!opts.focus && typed) (firstInput as HTMLInputElement).select();
+  }
+  // When a field does get focus, keep it in view above the keyboard.
+  win.addEventListener('focusin', (ev) => {
+    const t = ev.target as HTMLElement;
+    if (t instanceof HTMLInputElement || t instanceof HTMLTextAreaElement) {
+      window.setTimeout(() => t.scrollIntoView({ block: 'center', behavior: 'smooth' }), 350);
+    }
+  });
 
   return { promise, close, window: win };
 }

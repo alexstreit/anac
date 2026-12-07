@@ -146,3 +146,32 @@ export function details(summary: string, build: () => Node): HTMLElement {
   });
   return det;
 }
+
+export interface Segmented {
+  el: HTMLElement;
+  get(): number;
+  set(i: number): void;
+}
+
+let segCount = 0;
+/**
+ * A single choice among a few options, shown as a row of large buttons (a radio
+ * group underneath, so arrow keys and screen readers work).
+ */
+export function segmented(o: { label: string; options: string[]; value?: number; onChange?: (i: number) => void }): Segmented {
+  const name = `seg-${++segCount}`;
+  let value = o.value ?? 0;
+  const inputs: HTMLInputElement[] = [];
+  const el = h('fieldset', { class: 'nx-seg' }, h('legend', null, o.label),
+    h('div', { class: 'nx-seg-row' },
+      o.options.map((text, i) => {
+        const inp = h('input', { type: 'radio', name, value: String(i), checked: i === value, onchange: () => { value = i; o.onChange?.(i); } });
+        inputs.push(inp);
+        return h('label', null, inp, h('span', null, text));
+      })));
+  return {
+    el,
+    get: () => value,
+    set: (i) => { value = i; inputs.forEach((inp, k) => { inp.checked = k === i; }); o.onChange?.(i); },
+  };
+}
