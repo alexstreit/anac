@@ -273,3 +273,8 @@ body.nx-theme .dlg-window.danger .btn.primary { background: #ff7b7b; border-colo
 .scn-groups { display: flex; flex-direction: column; gap: 1rem; width: min(60rem, 100%); }
 .nx-lg.letter, .nx-lg.word { width: auto; min-width: 1.1rem; height: auto; font-style: normal; color: var(--white); font-weight: 700; text-align: center; }
 .nx-lg.word { color: var(--dim); font-weight: 400; font-size: 0.85em; }
+.nx-seg-compact { margin-bottom: 0.2rem; }
+.nx-seg-compact legend { color: var(--dim); font-size: 0.78em; text-transform: uppercase; letter-spacing: 0.06em; }
+.nx-seg-compact .nx-seg-row span { min-height: 2.4rem; font-size: 0.9em; padding: 0 0.4rem; }
+.nx-probe-note { color: var(--yellow); margin: 0.5rem 0 0; font-size: 0.9em; }
+.nx-lg.probe { background: rgba(255, 209, 102, 0.18); border: 1.5px dotted #ffd166; }

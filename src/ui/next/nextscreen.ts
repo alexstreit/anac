@@ -36,6 +36,8 @@ import { closeUpElement } from '../commands/worlds';
 import { objectActions, objectsAt, worldList, fleetList, newsItems, newsLine, newsTarget, coordText } from '../panels';
 import { NextMap, empireColor } from './nextmap';
 import { classCard, className } from './classinfo';
+import { probesInFlight, probesLeft, coveredByProbe } from './probes';
+import { segmented } from './kit';
 import { renderNewsView, renderEmpiresView, renderNamesView } from './views';
 
 type View = 'info' | 'worlds' | 'fleets' | 'news' | 'empire' | 'more';
@@ -80,6 +82,9 @@ function designationLegend(): string {
   });
   return parts.join(', ') + '.';
 }
+
+/** Worlds view grouping: 0 owner, 1 technology level, 2 designation. A display preference, not game state. */
+let worldGrouping = 0;
 
 export class NextScreen extends GameScreen {
   // `declare`: these are assigned in build(), which the base constructor calls;
@@ -292,6 +297,8 @@ export class NextScreen extends GameScreen {
 
   override refresh(): void {
     super.refresh();
+    this.map.overlay.probes = probesInFlight(this.player);
+    this.map.requestDraw();
     this.statusEl.textContent = empireName(this.player);
     this.statusEl.style.setProperty('--emp', empireColor(this.player));
     this.yearEl.textContent = `Year ${G.year}`;
@@ -498,9 +505,10 @@ export class NextScreen extends GameScreen {
     if (sameID(sel.id, EmptyQuadrant)) {
       const raw = getObject(sel.xy);
       body.appendChild(h('div', { class: 'nx-card' }, h('h3', null, raw.objTyp === Pln ? 'Unexplored world' : 'Empty space'),
-        h('p', { class: 'nx-sub' }, raw.objTyp === Pln ? 'Send a probe or a fleet here to find out what it is.' : 'Nothing known in this sector.')));
+        h('p', { class: 'nx-sub' }, raw.objTyp === Pln ? 'Send a probe or a fleet here to find out what it is.' : 'Nothing known in this sector.'),
+        coveredByProbe(this.player, sel.xy) ? h('p', { class: 'nx-probe-note' }, '◆ A probe you have already launched will scan this sector.') : null));
       body.appendChild(h('div', { class: 'nx-actions' },
-        h('button', { type: 'button', class: 'nx-act primary', onclick: () => void this.runCommand('ProbeCom', { coord: sel.xy }) }, 'Send a probe'),
+        h('button', { type: 'button', class: 'nx-act primary', onclick: () => void this.runCommand('ProbeCom', { coord: sel.xy }) }, `Send a probe (${probesLeft(this.player)} left)`),
         raw.objTyp !== Pln ? h('button', { type: 'button', class: 'nx-act', onclick: () => void this.runCommand('CAddCom', { coord: sel.xy }) }, 'Build here') : null,
         h('button', { type: 'button', class: 'nx-act', onclick: () => void this.runCommand('NAddCom', { coord: sel.xy }) }, 'Name this sector')));
       return;
@@ -534,6 +542,7 @@ export class NextScreen extends GameScreen {
         sw('fleet', 'Fleet — yours at the left of a sector, others at the right'),
         sw('neb', 'Nebula — darker is denser; the densest cannot be entered'),
         sw('mine', 'Minefield'),
+        sw('probe', 'Area a launched probe will scan (the target sector and those around it); ◆ marks the target'),
       ));
   }
 
@@ -552,23 +561,49 @@ export class NextScreen extends GameScreen {
     const own = list.filter((o) => getStatus(o) === player);
     const other = list.filter((o) => getStatus(o) !== player);
     this.sheetTitle.textContent = `Worlds · ${own.length} yours`;
-    const sec = (title: string, items: IDNumber[]): void => {
+    const seg = segmented({
+      label: 'Group by', options: ['Owner', 'Technology', 'Designation'], value: worldGrouping,
+      onChange: (i) => { worldGrouping = i; this.renderTabs(); },
+    });
+    seg.el.classList.add('nx-seg-compact');
+    this.sheetBody.appendChild(seg.el);
+    const sec = (title: string, items: IDNumber[], showOwner: boolean): void => {
       if (!items.length) return;
-      this.sheetBody.appendChild(h('h4', { class: 'nx-sec' }, title));
+      this.sheetBody.appendChild(h('h4', { class: 'nx-sec' }, `${title} · ${items.length}`));
       const box = h('div', { class: 'nx-list' });
       for (const o of items) {
         const mine = getStatus(o) === player;
         const [mood, cls] = unrestWord(getRevIndex(o));
-        const who = mine ? '' : `${getStatus(o) === Indep ? 'Independent' : empireName(getStatus(o))} · `;
+        const who = mine ? (showOwner ? 'Yours · ' : '') : `${getStatus(o) === Indep ? 'Independent' : empireName(getStatus(o))} · `;
+        // In each grouping, leave out the fact the heading already states.
+        const parts = [
+          worldGrouping === 2 ? '' : this.kindOf(o),
+          this.classOf(o).replace(/^ · /, ''),
+          worldGrouping === 1 ? '' : cap(TechN[getTech(o)]),
+        ].filter((x) => x !== '');
         box.appendChild(this.listRow(o,
-          `${who}${this.kindOf(o)}${this.classOf(o)} · ${cap(TechN[getTech(o)])}`,
+          `${who}${parts.join(' · ')}`,
           `${(getPopulation(o) / 100).toFixed(1)} bn · ${getEfficiency(o)}%`,
           mine && (cls === 'warn' || cls === 'bad') ? mood : ''));
       }
       this.sheetBody.appendChild(box);
     };
-    sec('Your worlds', own);
-    sec('Other worlds you have explored', other);
+    if (worldGrouping === 0) {
+      sec('Your worlds', own, false);
+      sec('Other worlds you have explored', other, false);
+      return;
+    }
+    // Your own worlds first inside each group, then the others, each in the usual order.
+    const all = [...own, ...other];
+    const groups = new Map<string, { rank: number; items: IDNumber[] }>();
+    for (const o of all) {
+      const key = worldGrouping === 1 ? cap(TechN[getTech(o)]) : this.kindOf(o);
+      const rank = worldGrouping === 1 ? -getTech(o) : (getType(o) === CapTyp ? -1 : 0);
+      if (!groups.has(key)) groups.set(key, { rank, items: [] });
+      groups.get(key)!.items.push(o);
+    }
+    const ordered = [...groups.entries()].sort((a, b) => a[1].rank - b[1].rank || a[0].localeCompare(b[0]));
+    for (const [title, g] of ordered) sec(title, g.items, true);
   }
 
   private renderFleets(): void {

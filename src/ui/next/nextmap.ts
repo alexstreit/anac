@@ -149,6 +149,44 @@ export class NextMap extends GalaxyMap {
       ctx.stroke();
     }
 
+    // Sectors that probes already on their way will scan
+    const probes = this.overlay.probes ?? [];
+    if (probes.length) {
+      const seen = new Set<number>();
+      ctx.fillStyle = 'rgba(255,209,102,0.10)';
+      for (const pr of probes) {
+        for (const s of pr.cover) {
+          const k = s.x * 1000 + s.y;
+          if (seen.has(k) || !inView(s)) continue;
+          seen.add(k);
+          ctx.fillRect(px(s.x), py(s.y), cell, cell);
+        }
+      }
+      // outline each probe's area (dotted, so it is not shade-only) and mark the target
+      ctx.strokeStyle = 'rgba(255,209,102,0.75)';
+      ctx.lineWidth = 1.5;
+      for (const pr of probes) {
+        const xs = pr.cover.map((s) => s.x);
+        const ys = pr.cover.map((s) => s.y);
+        const ax = Math.min(...xs), bx = Math.max(...xs), ay = Math.min(...ys), by = Math.max(...ys);
+        ctx.setLineDash([2, 4]);
+        ctx.strokeRect(px(ax) + 1, py(ay) + 1, (bx - ax + 1) * cell - 2, (by - ay + 1) * cell - 2);
+        ctx.setLineDash([]);
+        if (inView(pr.target)) {
+          const tx = px(pr.target.x) + cell - Math.max(5, cell * 0.2);
+          const ty = py(pr.target.y) + cell - Math.max(5, cell * 0.2);
+          const r = Math.max(3, cell * 0.11);
+          ctx.fillStyle = '#ffd166';
+          ctx.beginPath();
+          ctx.moveTo(tx, ty - r); ctx.lineTo(tx + r, ty); ctx.lineTo(tx, ty + r); ctx.lineTo(tx - r, ty);
+          ctx.closePath();
+          ctx.fill();
+          ctx.fillStyle = 'rgba(255,209,102,0.10)';
+        }
+      }
+      ctx.lineWidth = 1;
+    }
+
     // Routes of the player's moving fleets and bases
     if (this.showCourses) {
       for (const cse of this.overlay.courses ?? []) {
