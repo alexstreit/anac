@@ -105,32 +105,45 @@ export class Session implements GameScreenHost {
 
   private async newGame(): Promise<void> {
     clear(this.app);
-    const list = h('div', { class: 'card-list' });
+    const groups = h('div', { class: 'scn-groups' });
     const fileBtn = h('button', { class: 'btn', onclick: () => void this.customScenario() }, 'Use a scenario file (.SCN)…');
     this.app.appendChild(
       h('main', { class: 'title-screen' },
         h('h2', { class: 'title-sub' }, 'Choose a scenario'),
-        list,
+        groups,
         h('div', { class: 'title-menu' }, fileBtn, h('button', { class: 'btn', onclick: () => void this.showTitle() }, 'Back')),
       ),
     );
+    const loaded: { name: string; text: string; hd: ScenarioHeader }[] = [];
     for (const name of SCENARIOS) {
       try {
         const text = await this.fetchScenario(name);
         const hd = readScenarioHeader(text);
-        if (!hd.valid) continue;
+        if (hd.valid) loaded.push({ name, text, hd });
+      } catch (e) {
+        console.warn(e);
+      }
+    }
+    if (!groups.isConnected) return;
+    // Grouped by the difficulty the scenario declares, easiest first.
+    for (let d = 0; d < DiffStr.length; d++) {
+      const items = loaded.filter((x) => Math.max(0, Math.min(DiffStr.length - 1, x.hd.difficulty)) === d);
+      if (!items.length) continue;
+      const pips = h('span', { class: 'scn-pips', 'aria-hidden': 'true' });
+      for (let k = 0; k < DiffStr.length; k++) pips.appendChild(h('i', { class: k <= d ? 'on' : '' }));
+      const list = h('div', { class: 'card-list' });
+      for (const { name, text, hd } of items) {
         list.appendChild(
           h('button', { class: 'card', onclick: () => void this.setupScenario(name, text, hd) },
             h('h3', null, hd.title || name),
             h('p', null, describeHeader(hd)),
           ),
         );
-      } catch (e) {
-        console.warn(e);
       }
+      groups.appendChild(h('section', { class: 'scn-group' }, h('h3', null, pips, DiffStr[d].trim()), list));
     }
-    if (!list.childElementCount) list.appendChild(h('p', { class: 'bad' }, 'No scenarios could be loaded.'));
-    else (list.querySelector('button') as HTMLElement).focus();
+    if (!loaded.length) groups.appendChild(h('p', { class: 'bad' }, 'No scenarios could be loaded.'));
+    else (groups.querySelector('button') as HTMLElement).focus();
   }
 
   private customScenario(): Promise<void> {
@@ -526,7 +539,7 @@ export class Session implements GameScreenHost {
 function describeHeader(hd: ScenarioHeader): string {
   const players = hd.playersFixed ? `${hd.minPlayers} player${hd.minPlayers > 1 ? 's' : ''}` : `${hd.minPlayers}–${hd.maxPlayers} players`;
   const len = hd.minLength ? (hd.maxLength ? `${hd.minLength}–${hd.maxLength} years` : `${hd.minLength}+ years`) : 'open-ended';
-  return `${DiffStr[hd.difficulty] ?? ''} · ${players} · ${hd.sizeOfGalaxy}×${hd.sizeOfGalaxy} galaxy, ${hd.noOfPlanets} worlds · ${len}`.replace(/^ · /, '');
+  return `${players} · ${hd.sizeOfGalaxy}×${hd.sizeOfGalaxy} galaxy, ${hd.noOfPlanets} worlds · ${len}`;
 }
 
 function helpElement(): HTMLElement {

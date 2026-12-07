@@ -360,6 +360,35 @@ function putTotalCargo(worldID: IDNumber, cargo: TotalCargoArray): void {
  * Implements the special characteristics of hostile life worlds.  It should
  * only be called for worlds of class hostile life.
  */
+/**
+ * Population at which a world of each class stops growing (UpdatePopulation's local MaxPop table).
+ * ARRAY [WorldClass] OF Integer
+ */
+export const MaxPopByClass: number[] = [
+  4830, // AmbCls
+  4100, // ArdCls
+  3100, // ArtCls
+  2340, // BarCls
+  4610, // ClsJ
+  4600, // ClsK
+  4220, // ClsL
+  4800, // ClsM
+  3580, // DrtCls
+  4500, // EthCls
+  4710, // FstCls
+  2010, // GsGCls
+  4010, // HLfCls
+  1920, // IceCls
+  4720, // JngCls
+  3520, // OcnCls
+  5000, // ParCls
+  2100, // PsnCls
+  4590, // RnsCls
+  4500, // UndCls
+  100, // TerCls
+  3950, // VlcCls
+];
+
 function hostileLife(worldID: IDNumber): void {
   const eff = getEfficiency(worldID);
   let pop = getPopulation(worldID);
@@ -857,31 +886,7 @@ function updateWorld(world: IDNumber): void {
 
   /** VAR Pop is the record's own field (`r.pop`). */
   function updatePopulation(cls: WorldClass, tech: TechLevel, r: WorldRecord): void {
-    /** ARRAY [WorldClass] OF Integer */
-    const MaxPop: number[] = [
-      4830, // AmbCls
-      4100, // ArdCls
-      3100, // ArtCls
-      2340, // BarCls
-      4610, // ClsJ
-      4600, // ClsK
-      4220, // ClsL
-      4800, // ClsM
-      3580, // DrtCls
-      4500, // EthCls
-      4710, // FstCls
-      2010, // GsGCls
-      4010, // HLfCls
-      1920, // IceCls
-      4720, // JngCls
-      3520, // OcnCls
-      5000, // ParCls
-      2100, // PsnCls
-      4590, // RnsCls
-      4500, // UndCls
-      100, // TerCls
-      3950, // VlcCls
-    ];
+    const MaxPop = MaxPopByClass;
 
     let increase: number;
     const pop = r.pop;

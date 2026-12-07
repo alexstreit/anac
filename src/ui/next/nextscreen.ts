@@ -14,11 +14,11 @@ import {
   Empire, IDNumber, XYCoord, id, EmptyQuadrant, Pln, Base, Flt, Gate, Con, FReady, MaxNoOfFleets, fgt, trn, men, nnj, tri,
   Indep, CapTyp,
 } from '../../engine/types';
-import { TypeName, TechN, ThingNames } from '../../engine/datacnst';
+import { TypeName, TypeStr, TechN, ThingNames } from '../../engine/datacnst';
 import { sameID, sameXY } from '../../engine/misc';
 import {
   getStatus, getType, getTech, getPopulation, getEfficiency, getShips, getCargo, getCoord, known, scouted,
-  objectName, empireName, getObject, getBaseType, getGateType, getFleetStatus, getRevIndex,
+  objectName, empireName, getObject, getBaseType, getGateType, getFleetStatus, getRevIndex, getClass,
 } from '../../engine/primintr';
 import { estimatedDateOfArrival } from '../../engine/intrface';
 import { getFleetDestination } from '../../engine/fleet';
@@ -35,6 +35,7 @@ import { savePrefs } from '../storage';
 import { closeUpElement } from '../commands/worlds';
 import { objectActions, objectsAt, worldList, fleetList, newsItems, newsLine, newsTarget, coordText } from '../panels';
 import { NextMap, empireColor } from './nextmap';
+import { classCard, className } from './classinfo';
 import { renderNewsView, renderEmpiresView, renderNamesView } from './views';
 
 type View = 'info' | 'worlds' | 'fleets' | 'news' | 'empire' | 'more';
@@ -66,6 +67,18 @@ function unrestWord(rev: number): [string, string] {
   if (rev <= 50) return ['Unrest', 'warn'];
   if (rev <= 75) return ['Serious unrest', 'bad'];
   return ['On the brink of revolt', 'bad'];
+}
+
+function designationLegend(): string {
+  const seen = new Set<string>();
+  const parts: string[] = [];
+  TypeStr.forEach((ch, t) => {
+    const key = `${ch} ${TypeName[t]}`;
+    if (seen.has(key) || ch === 'X') return;
+    seen.add(key);
+    parts.push(`${ch} ${TypeName[t]}`);
+  });
+  return parts.join(', ') + '.';
 }
 
 export class NextScreen extends GameScreen {
@@ -198,6 +211,15 @@ export class NextScreen extends GameScreen {
     super.select(obj);
     this.setSheet('half');
     this.keepVisible(getCoord(obj));
+  }
+
+  /** Zoom around the selected sector when it is on screen, so it does not slide away. */
+  protected override zoomBy(d: number): void {
+    const rect = this.map.canvas.getBoundingClientRect();
+    const [x, y] = this.map.sectorCenter(this.map.cursor);
+    if (x >= 0 && y >= 0 && x <= rect.width && y <= rect.height) this.map.setZoom(this.map.zoom + d, x, y);
+    else this.map.setZoom(this.map.zoom + d);
+    this.rememberZoom();
   }
 
   /** On a phone the sheet covers the lower part of the map: keep the sector above it. */
@@ -376,6 +398,13 @@ export class NextScreen extends GameScreen {
     return n <= 0 ? 'this year' : `in ${n} year${n === 1 ? '' : 's'}`;
   }
 
+  /** " · Arid" for a planet whose class the viewer may know (own or scouted), else "". */
+  private classOf(obj: IDNumber): string {
+    if (obj.objTyp !== Pln) return '';
+    if (getStatus(obj) !== this.player && !scouted(this.player, obj)) return '';
+    return ` · ${className(getClass(obj))}`;
+  }
+
   private stat(label: string, value: string, cls = ''): HTMLElement {
     return h('div', { class: 'nx-stat' }, h('span', null, label), h('strong', { class: cls }, value));
   }
@@ -422,7 +451,7 @@ export class NextScreen extends GameScreen {
     }
     return h('div', { class: 'nx-card nx-summary' },
       h('div', { class: 'nx-card-head' },
-        h('div', null, h('h3', null, this.title(obj)), h('p', { class: 'nx-sub' }, `${this.kindOf(obj)} · sector ${coordText(getCoord(obj))}`)),
+        h('div', null, h('h3', null, this.title(obj)), h('p', { class: 'nx-sub' }, `${this.kindOf(obj)}${this.classOf(obj)} · sector ${coordText(getCoord(obj))}`)),
         known(player, obj) || own ? this.ownerChip(getStatus(obj)) : null),
       stats.childElementCount ? stats : null,
     );
@@ -479,6 +508,9 @@ export class NextScreen extends GameScreen {
     body.appendChild(this.summary(sel.id));
     const acts = this.actionButtons(sel.id);
     if (acts) body.appendChild(acts);
+    if (sel.id.objTyp === Pln && (getStatus(sel.id) === this.player || scouted(this.player, sel.id))) {
+      body.appendChild(classCard(getClass(sel.id)));
+    }
     if (sel.id.objTyp === Pln || sel.id.objTyp === Base || sel.id.objTyp === Flt) {
       const det = h('details', { class: 'nx-details' }, h('summary', null, 'Full report'));
       det.addEventListener('toggle', () => {
@@ -495,6 +527,8 @@ export class NextScreen extends GameScreen {
         sw('world own', 'Your world (white outline); a ring marks a capital'),
         sw('world', 'Another empire’s or an independent world (colour = owner)'),
         sw('unk', 'Unexplored world'),
+        h('li', null, h('i', { class: 'nx-lg letter', 'aria-hidden': 'true' }, 'i'), `The letter in a world is its designation: ${designationLegend()}`),
+        h('li', null, h('i', { class: 'nx-lg word', 'aria-hidden': 'true' }, 'Aa'), 'The word under a world is its class (shown once you have scouted it); select the world to see what that class is good and bad at'),
         sw('base', 'Starbase'),
         sw('gate', 'Stargate'),
         sw('fleet', 'Fleet — yours at the left of a sector, others at the right'),
@@ -527,7 +561,7 @@ export class NextScreen extends GameScreen {
         const [mood, cls] = unrestWord(getRevIndex(o));
         const who = mine ? '' : `${getStatus(o) === Indep ? 'Independent' : empireName(getStatus(o))} · `;
         box.appendChild(this.listRow(o,
-          `${who}${this.kindOf(o)} · ${cap(TechN[getTech(o)])}`,
+          `${who}${this.kindOf(o)}${this.classOf(o)} · ${cap(TechN[getTech(o)])}`,
           `${(getPopulation(o) / 100).toFixed(1)} bn · ${getEfficiency(o)}%`,
           mine && (cls === 'warn' || cls === 'bad') ? mood : ''));
       }
@@ -583,6 +617,7 @@ export class NextScreen extends GameScreen {
     const toggle = (label: string, on: boolean, fn: () => void): HTMLElement =>
       h('label', { class: 'nx-toggle' }, h('input', { type: 'checkbox', checked: on, onchange: fn }), label);
     this.sheetBody.appendChild(h('div', { class: 'nx-actions' },
+      toggle('World classes on the map', (this.map as NextMap).showClasses, () => { const m = this.map as NextMap; m.showClasses = !m.showClasses; m.requestDraw(); }),
       toggle('Names on the map', this.map.showNames, () => { this.map.showNames = !this.map.showNames; this.host.prefs.showNames = this.map.showNames; savePrefs(this.host.prefs); this.map.requestDraw(); }),
       toggle('Fleet routes', this.map.showCourses, () => { this.map.showCourses = !this.map.showCourses; this.host.prefs.showCourses = this.map.showCourses; savePrefs(this.host.prefs); this.map.requestDraw(); }),
     ));

@@ -15,6 +15,8 @@ import {
   MaxNoOfFleets, MaxNoOfStarbases, MaxNoOfStargates, MaxNoOfConstrSites,
 } from '../../engine/types';
 import { GalaxyMap, GridSep } from '../map';
+import { TypeStr } from '../../engine/datacnst';
+import { ClassName } from '../commands/worlds';
 
 /** Empire colours (index = Empire ordinal; last = independent). Chosen to stay distinct for common colour-vision deficiencies. */
 export const EMPIRE_COLORS = ['#4cc9f0', '#ff6b9d', '#ffd166', '#5eead4', '#ff9f43', '#b69cff', '#a3e635', '#f4a6ff', '#9aa5b8'];
@@ -36,6 +38,9 @@ const C = {
 };
 
 export class NextMap extends GalaxyMap {
+  /** Draw the class name under scouted worlds. */
+  showClasses = true;
+
   protected override measure(): void {
     // Square sectors: cell = 1.8 x the "zoom" value the base class tracks.
     this.charW = this.fontPx * 0.6;
@@ -180,6 +185,7 @@ export class NextMap extends GalaxyMap {
       }
     };
 
+    const classLabels: [number, number, string][] = [];
     // Worlds
     for (let i = 1; i <= G.noOfPlanets; i++) {
       const p = U.planet[i];
@@ -192,6 +198,15 @@ export class NextMap extends GalaxyMap {
         ctx.arc(cx, cy, R, 0, Math.PI * 2);
         ctx.fill();
         outlineOwn(own);
+        if (cell >= 22) {
+          // designation letter (the original game's map symbol for the world type)
+          setFont(R * 1.25);
+          ctx.fillStyle = '#04121d';
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'middle';
+          ctx.fillText(TypeStr[p.typ], cx, cy + R * 0.06);
+        }
+        if (own || p.scoutedBy.has(player)) classLabels.push([cx, cy, ClassName[p.cls] ?? '']);
         if (p.typ === CapTyp) {
           ctx.strokeStyle = empireColor(p.emp);
           ctx.lineWidth = Math.max(1.5, cell * 0.05);
@@ -286,22 +301,44 @@ export class NextMap extends GalaxyMap {
       ctx.stroke();
     }
 
-    // Names
-    if (this.showNames && cell >= 20) {
-      setFont(Math.max(9, Math.min(13, cell * 0.36)));
+    // Labels under worlds: the player's name for it, else its class (when scouted).
+    if (cell >= 26) {
+      setFont(Math.max(9, Math.min(13, cell * 0.3)));
       ctx.textAlign = 'center';
       ctx.textBaseline = 'top';
-      for (const nm of U.empireData[player].names) {
-        let p: XYCoord | null = null;
-        if (nm.coord.id.objTyp === Pln) p = U.planet[nm.coord.id.index].xy;
-        else if (nm.coord.id.objTyp === Base && G.setOfActiveStarbases.has(nm.coord.id.index)) p = U.starbase[nm.coord.id.index].xy;
-        if (!p || !inView(p) || nm.name === '') continue;
-        const [cx, cy] = mid(p);
-        ctx.fillStyle = 'rgba(7,11,22,0.75)';
-        const tw = ctx.measureText(nm.name).width;
-        ctx.fillRect(cx - tw / 2 - 2, cy + R * 1.5, tw + 4, Math.min(14, cell * 0.4));
-        ctx.fillStyle = C.label;
-        ctx.fillText(nm.name, cx, cy + R * 1.55);
+      const named = new Map<number, string>();
+      if (this.showNames) {
+        for (const nm of U.empireData[player].names) {
+          let p: XYCoord | null = null;
+          if (nm.coord.id.objTyp === Pln) p = U.planet[nm.coord.id.index].xy;
+          else if (nm.coord.id.objTyp === Base && G.setOfActiveStarbases.has(nm.coord.id.index)) p = U.starbase[nm.coord.id.index].xy;
+          if (!p || !inView(p) || nm.name === '') continue;
+          named.set(p.x * 1000 + p.y, nm.name);
+        }
+      }
+      const put = (cx: number, cy: number, text: string, color: string): void => {
+        const tw = ctx.measureText(text).width;
+        ctx.fillStyle = 'rgba(7,11,22,0.78)';
+        const top = cy + cell * 0.5 + 1; // just below the sector, clear of the cursor box and capital ring
+        ctx.fillRect(cx - tw / 2 - 3, top - 1, tw + 6, Math.min(16, cell * 0.38) + 2);
+        ctx.fillStyle = color;
+        ctx.fillText(text, cx, top);
+      };
+      const done = new Set<number>();
+      if (this.showClasses) {
+        for (const [cx, cy, text] of classLabels) {
+          const k = Math.round((cx + ox - cell / 2) / cell) * 1000 + Math.round((cy + oy - cell / 2) / cell);
+          const nm = named.get(k);
+          done.add(k);
+          // When the world has a name and there is room, show both.
+          put(cx, cy, nm ? (cell >= 44 ? `${nm} · ${text}` : nm) : text, nm ? C.label : '#aab4cf');
+        }
+      }
+      for (const [k, nm] of named) {
+        if (done.has(k)) continue;
+        const x = Math.trunc(k / 1000);
+        const y = k % 1000;
+        put(px(x) + cell / 2, py(y) + cell / 2, nm, C.label);
       }
     }
 

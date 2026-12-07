@@ -250,3 +250,26 @@ body.nx-theme .dlg-window.danger .btn.primary { background: #ff7b7b; border-colo
 .nx-chip-more { border-style: dashed; color: var(--dim); }
 .nx-setup .dlg-question { margin-bottom: 0.3rem; }
 .nx-setup .nx-sub { margin: 0.5rem 0 0.4rem; }
+
+/* world class card */
+.nx-class-head { display: flex; flex-direction: column; gap: 0; margin-bottom: 0.3rem; }
+.nx-class-head .nx-sub { margin: 0; font-size: 0.75em; text-transform: uppercase; letter-spacing: 0.04em; }
+.nx-traits h5 { margin: 0.6rem 0 0.2rem; font-size: 0.8em; text-transform: uppercase; letter-spacing: 0.05em; }
+.nx-traits.good h5, .nx-traits.good .nx-trait-mark { color: #7ee2a8; }
+.nx-traits.bad h5, .nx-traits.bad .nx-trait-mark { color: #ff9a9a; }
+.nx-traits ul, .nx-class-notes { list-style: none; margin: 0; padding: 0; display: grid; gap: 0.25rem; }
+.nx-traits li { display: grid; grid-template-columns: 1.1rem 1fr auto; gap: 0.3rem; align-items: baseline; }
+.nx-traits li strong { color: var(--white); font-variant-numeric: tabular-nums; }
+.nx-class-notes { margin-top: 0.7rem; color: var(--text); }
+.nx-class-notes li { padding-left: 0.9rem; border-left: 2px solid var(--line); }
+.nx-class-foot { font-size: 0.8em; margin-top: 0.7rem; }
+/* scenario list grouped by difficulty */
+.scn-group { width: min(60rem, 100%); }
+.scn-group h3 { margin: 0.4rem 0 0.5rem; color: var(--white); font-size: 1rem; display: flex; align-items: center; gap: 0.6rem; }
+.scn-pips { display: inline-flex; gap: 0.2rem; }
+.scn-pips i { width: 0.55rem; height: 0.55rem; border-radius: 50%; border: 1px solid var(--accent); display: inline-block; }
+.scn-pips i.on { background: var(--accent); }
+.scn-group .card-list { width: 100%; }
+.scn-groups { display: flex; flex-direction: column; gap: 1rem; width: min(60rem, 100%); }
+.nx-lg.letter, .nx-lg.word { width: auto; min-width: 1.1rem; height: auto; font-style: normal; color: var(--white); font-weight: 700; text-align: center; }
+.nx-lg.word { color: var(--dim); font-weight: 400; font-size: 0.85em; }

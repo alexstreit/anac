@@ -55,7 +55,7 @@ import { isspSentence } from './design';
 /* ------------------------------------------------------------------ tables */
 
 /** CLSCOMM.PAS ClassName: ARRAY [WorldClass] OF String16 */
-const ClassName: string[] = [
+export const ClassName: string[] = [
   'Ambrosia',
   'Arid',
   'Artificial',
