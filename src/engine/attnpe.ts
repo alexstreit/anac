@@ -178,6 +178,39 @@ function transportsLeft(noOfGroups: number, gp: GroupArray): boolean {
 }
 
 /**
+ * The Targetting step of FleetEngage (ATTNPE.PAS): gives every live group the best target in
+ * its shell and, when nothing can be shot at, orders the warships to advance. Mutates `gp`
+ * (trg, sta) only; draws no random numbers. Exported so the player's battle screen can offer
+ * the same choices as a suggestion.
+ */
+export function fleetTargetting(noOfGroups: number, gp: GroupArray, en: EnemyArray, intent: AttackIntentionTypes): void {
+  let targetAvailable = false;
+  let check = false;
+  // PASCAL-BUG: GeneralPos is uninitialised when no group is alive (only possible with an empty
+  // fleet; AllAdvance then has nothing to move anyway). (OnSameOrbit is computed but never used.)
+  let generalPos: ShellPos = DpSpc;
+
+  for (let i = 1; i <= noOfGroups; i++) {
+    const g = gp[i];
+    if (g.sta !== GDst) {
+      if (!check) {
+        generalPos = g.pos;
+        check = true;
+      }
+
+      const { noOfTargets, target } = getTargetArray(g.pos, en);
+      if (noOfTargets > 0) {
+        targetAvailable = true;
+        prioritizeTargetArray(g.typ, g.num, intent, noOfTargets, target);
+        g.trg = getBestTarget(noOfTargets, target, g.trg);
+      }
+    }
+  }
+
+  if (!targetAvailable && generalPos !== SbOrb) allAdvance(noOfGroups, gp);
+}
+
+/**
  * FleetEngage: fights a fleet-vs-fleet battle to the end.
  * `gp` and `en` are mutated in place. VAR Casualties, Killed and Result are
  * outputs → returned { casualties, killed, result }.
@@ -192,32 +225,7 @@ function fleetEngage(
 ): { casualties: AttackArray; killed: AttackArray; result: AttackResultTypes } {
   void retrIndex;
 
-  const targetting = (): void => {
-    let targetAvailable = false;
-    let check = false;
-    // PASCAL-BUG: GeneralPos is uninitialised when no group is alive (only possible with an empty
-    // fleet; AllAdvance then has nothing to move anyway). (OnSameOrbit is computed but never used.)
-    let generalPos: ShellPos = DpSpc;
-
-    for (let i = 1; i <= noOfGroups; i++) {
-      const g = gp[i];
-      if (g.sta !== GDst) {
-        if (!check) {
-          generalPos = g.pos;
-          check = true;
-        }
-
-        const { noOfTargets, target } = getTargetArray(g.pos, en);
-        if (noOfTargets > 0) {
-          targetAvailable = true;
-          prioritizeTargetArray(g.typ, g.num, intent, noOfTargets, target);
-          g.trg = getBestTarget(noOfTargets, target, g.trg);
-        }
-      }
-    }
-
-    if (!targetAvailable && generalPos !== SbOrb) allAdvance(noOfGroups, gp);
-  };
+  const targetting = (): void => fleetTargetting(noOfGroups, gp, en, intent);
 
   const killed = newAttackArray();
   const casualties = newAttackArray();
@@ -235,6 +243,46 @@ function fleetEngage(
 }
 
 /**
+ * The Targetting step of WorldEngage (ATTNPE.PAS): as fleetTargetting, but against a world:
+ * landed troops fight the defending troops, and when nothing can be shot at the transports
+ * (or, failing that, the warships) advance. Mutates `gp` (trg, sta) only; no random numbers.
+ */
+export function worldTargetting(noOfGroups: number, gp: GroupArray, en: EnemyArray, intent: AttackIntentionTypes): void {
+  let targetAvailable = false;
+  let check = false;
+  // PASCAL-BUG: LowestPos is uninitialised when no group is alive (only possible with an empty
+  // fleet; neither advance has anything to move then). (GeneralPos/OnSameOrbit are never used.)
+  let lowestPos: ShellPos = DpSpc;
+
+  for (let i = 1; i <= noOfGroups; i++) {
+    const g = gp[i];
+    if (g.sta !== GDst) {
+      if (check) {
+        if (g.pos > lowestPos) lowestPos = g.pos;
+      } else {
+        lowestPos = g.pos;
+        check = true;
+      }
+
+      const { noOfTargets, target } = getTargetArray(g.pos, en);
+      if (noOfTargets > 0) {
+        targetAvailable = true;
+        prioritizeTargetArray(g.typ, g.num, intent, noOfTargets, target);
+        g.trg = getBestTarget(noOfTargets, target, g.trg);
+      }
+
+      // (forced even when only ninjas defend: troops on the ground never target nnj)
+      if (g.pos === Grnd) g.trg = men;
+    }
+  }
+
+  if (!targetAvailable) {
+    if (lowestPos === SbOrb || transportsLeft(noOfGroups, gp)) trnAdvance(noOfGroups, gp);
+    else allAdvance(noOfGroups, gp);
+  }
+}
+
+/**
  * WorldEngage: fights a fleet-vs-world battle to the end.
  * `gp` and `en` are mutated in place. VAR Casualties, Killed and Result are
  * outputs → returned { casualties, killed, result }.
@@ -249,40 +297,7 @@ function worldEngage(
 ): { casualties: AttackArray; killed: AttackArray; result: AttackResultTypes } {
   void retrIndex;
 
-  const targetting = (): void => {
-    let targetAvailable = false;
-    let check = false;
-    // PASCAL-BUG: LowestPos is uninitialised when no group is alive (only possible with an empty
-    // fleet; neither advance has anything to move then). (GeneralPos/OnSameOrbit are never used.)
-    let lowestPos: ShellPos = DpSpc;
-
-    for (let i = 1; i <= noOfGroups; i++) {
-      const g = gp[i];
-      if (g.sta !== GDst) {
-        if (check) {
-          if (g.pos > lowestPos) lowestPos = g.pos;
-        } else {
-          lowestPos = g.pos;
-          check = true;
-        }
-
-        const { noOfTargets, target } = getTargetArray(g.pos, en);
-        if (noOfTargets > 0) {
-          targetAvailable = true;
-          prioritizeTargetArray(g.typ, g.num, intent, noOfTargets, target);
-          g.trg = getBestTarget(noOfTargets, target, g.trg);
-        }
-
-        // (forced even when only ninjas defend: troops on the ground never target nnj)
-        if (g.pos === Grnd) g.trg = men;
-      }
-    }
-
-    if (!targetAvailable) {
-      if (lowestPos === SbOrb || transportsLeft(noOfGroups, gp)) trnAdvance(noOfGroups, gp);
-      else allAdvance(noOfGroups, gp);
-    }
-  };
+  const targetting = (): void => worldTargetting(noOfGroups, gp, en, intent);
 
   const killed = newAttackArray();
   const casualties = newAttackArray();
