@@ -21,11 +21,11 @@ import { G } from '../../engine/state';
 import {
   AttackTypes, CargoArray, IDNumber, ShellPos, ShipArray,
   Base, CapTyp, Con, DpSpc, Empire1, Empire8, EmptyQuadrant, Flt, Gate, Grnd, Indep,
-  LAM, MaxNoOfFleets, NoRes, Orbit, Pln, SbOrb,
-  def, fgt, GDM, hkr, id, ion, jtn, men, nnj, pen, ssp, trn,
+  LAM, MaxNoOfFleets, NoOfFleetsPerEmpire, NoRes, Orbit, Pln, SbOrb,
+  def, fgt, GDM, hkr, id, ion, jtn, men, newResArray, nnj, pen, ssp, tri, trn,
 } from '../../engine/types';
 import { greaterInt, lesserInt, rnd, round } from '../../engine/int';
-import { noShips, thgLmt } from '../../engine/misc';
+import { noShips, sameID, sameXY, thgLmt } from '../../engine/misc';
 import { CargoSpace, ObjName, TechDev, ThingNames, TrnAdj } from '../../engine/datacnst';
 import {
   LongFormat, ShortFormat,
@@ -40,7 +40,8 @@ import {
   destroyConstructionOrGate, enemySurrenders, forcesUnknown, getEnemy, newAttackArray, newDetailArray,
   newGroupArray, newGroupRecord, resolveAttack, restoreCombatant,
 } from '../../engine/attack';
-import { npeAttack } from '../../engine/attnpe';
+import { fleetTargetting, npeAttack, worldTargetting } from '../../engine/attnpe';
+import { abortFleet, deployFleet, destroyFleet } from '../../engine/fleet';
 import type { UIContext } from '../ctx';
 import { notice, openDialog, openDialogHandle } from '../dialogs';
 import { clear, h, pre } from '../dom';
@@ -146,6 +147,8 @@ interface CardOption {
   extra?: Node | null;
   /** Shown at the right of the title (owner chip). */
   tag?: Node | null;
+  /** Shown but cannot be chosen (`extra` should say why). */
+  disabled?: boolean;
 }
 
 /**
@@ -157,7 +160,7 @@ async function chooseCard(title: string, intro: string, options: CardOption[]): 
   const buttons: HTMLButtonElement[] = [];
   const handle = (() => {
     options.forEach((o, i) => {
-      const b = h('button', { type: 'button', class: 'att-opt', onclick: () => hd.close(i) },
+      const b = h('button', { type: 'button', class: 'att-opt', disabled: !!o.disabled, onclick: () => hd.close(i) },
         h('span', { class: 'att-opt-head' }, h('strong', null, o.title), o.tag ?? null),
         h('span', { class: 'att-opt-desc' }, o.desc),
         o.extra ?? null);
@@ -493,6 +496,8 @@ interface BattleOutcome {
   result: AttackResultTypes;
   casualties: AttackArray;
   killed: AttackArray;
+  /** The battle was broken off with "bring in the transports": go straight on to the next attack. */
+  bringIn: boolean;
 }
 
 type MoveOrder = 'S' | 'A' | 'R';
@@ -520,38 +525,82 @@ function inRangeOfDefense(attacker: AttackTypes, target: AttackTypes, attackingF
 
 /** How a battle works, in one paragraph, from what ATTACK.PAS / ATTCOMM.PAS actually do. */
 function explainer(againstFleet: boolean): string {
+  const lead = 'Each round has a plan, shown above the buttons: press the main button to carry it out. With the adviser on, '
+    + 'the plan is already filled in for you (shoot whatever can be shot, move in when nothing is left to shoot); '
+    + 'you can change any group’s orders first, and that group stays yours until you hand it back. ';
   const common = 'Your fleet fights in groups, which all start in Deep space. Each round every group fires at the one kind '
-    + 'of enemy you chose as its target — only at enemies in the shell it is in — and the enemy there fires back; '
-    + 'after the shooting, groups you ordered to advance or fall back move one shell. Changing a target costs nothing. ';
+    + 'of enemy chosen as its target — only at enemies in the shell it is in — and the enemy there fires back; '
+    + 'after the shooting, groups ordered to advance or fall back move one shell. Changing a target costs nothing. ';
   const tail = 'A group that holds its fire draws less enemy fire while firing groups in the same shell cover it, and '
-    + 'hunter-killers that have never fired stay cloaked while they hold fire. Retreat ends the battle after one last exchange of fire.';
+    + 'hunter-killers that have never fired stay cloaked while they hold fire. Retreat ends the battle after one last '
+    + 'exchange of fire; the fleet stays where it is and can attack again.';
   if (againstFleet) {
-    return common + 'A battle between fleets is fought in the three upper shells only. It ends when the enemy fleet '
+    return lead + common + 'A battle between fleets is fought in the three upper shells only. It ends when the enemy fleet '
       + 'surrenders (it has lost far more than you, or has nothing left), when all your groups are destroyed, or when you retreat. '
       + tail;
   }
-  return common + 'The defenses have fixed ranges: defense satellites can only be hit from Orbit; GDMs, LAMs and ion cannons only '
+  return lead + common + 'The defenses have fixed ranges: defense satellites can only be hit from Orbit; GDMs, LAMs and ion cannons only '
     + 'from Sub-orbit. Only fighters and transports can go all the way down, and transports that reach the Ground '
     + 'unload their troops, who then fight the defending legions. A world surrenders only to ground troops: you need '
     + 'transports or landed troops still alive, and usually have to beat or far outnumber its legions. The battle also ends '
     + 'when all your groups are destroyed, or when you retreat. ' + tail;
 }
 
+/** "group 3" / "groups 1 and 2" / "groups 1–4, 6". */
+function groupList(nums: number[]): string {
+  if (nums.length === 1) return 'group ' + nums[0];
+  const runs: string[] = [];
+  for (let k = 0; k < nums.length; k++) {
+    let e = k;
+    while (e + 1 < nums.length && nums[e + 1] === nums[e] + 1) e++;
+    if (e - k >= 2) {
+      runs.push(nums[k] + '–' + nums[e]);
+      k = e;
+    } else runs.push(String(nums[k]));
+  }
+  return 'groups ' + (runs.length === 2 ? runs.join(' and ') : runs.join(', '));
+}
+
+/** The "Adviser plans each round" switch is a preference of the person playing, not game state. */
+const AdviserKey = 'anacreon.battleAdviser';
+function loadAdviserPref(): boolean {
+  try {
+    return window.localStorage.getItem(AdviserKey) !== 'off';
+  } catch {
+    return true;
+  }
+}
+function saveAdviserPref(on: boolean): void {
+  try {
+    window.localStorage.setItem(AdviserKey, on ? 'on' : 'off');
+  } catch {
+    /* private mode etc.: the switch then only lasts for this battle */
+  }
+}
+
 /**
  * Pascal: DrawScreen + Engage + EraseScreen.
  *
  * One sheet for the whole battle. The original's menu maps as follows:
- *   <E>ngage        → "Engage" with no manoeuvre ordered
+ *   <E>ngage        → the main button with no manoeuvre ordered
  *   <M>ove          → the move buttons on each group card (Hold/Advance/Fall back, same legality
- *                     rules); "Engage" with orders set replaces the "Maneuver (y/N)" confirmation
+ *                     rules); the main button with orders set replaces the "Maneuver (y/N)" confirmation
  *   <T>arget        → the "Fire at" select on each group card (takes effect at once, costs no round)
  *   <G>roup status  → the group cards (always visible)
  *   <D>etails       → "Who destroyed what" under the last-round summary
  *   <R>etreat       → "Retreat" (asks "Are you sure")
+ *
+ * The adviser (on by default) fills in targets and move orders before each round with the
+ * Targetting step the computer's own attacks use (ATTNPE.PAS; no random numbers). It only
+ * pre-selects what the player could select by hand; the round itself is unchanged.
+ *
+ * `reserve`: the transports wait outside the battle (see attackCommand); the sheet then offers
+ * "bring in the transports" (an ordinary Retreat) once the way down is clear.
  */
 async function engage(
   target: IDNumber, title: string,
   noOfGroups: number, gp: GroupArray, en: EnemyArray, combatData: CombatDataRecord,
+  reserve: string | null,
 ): Promise<BattleOutcome> {
   const player = G.player;
   // PASCAL-BUG: Result is an uninitialised local of AttackCommand; GroupEngage tests it
@@ -563,7 +612,13 @@ async function engage(
   let endBattle = false;
   let roundNo = 0;
   let busy = false;
+  let bringIn = false;
   const orders: MoveOrder[] = new Array<MoveOrder>(MaxNoOfGroups + 1).fill('S');
+  /** Groups whose orders the player has taken over; the adviser leaves them alone. */
+  const manual: boolean[] = new Array<boolean>(MaxNoOfGroups + 1).fill(false);
+  /** Which group cards have their controls unfolded. */
+  const openCtl: boolean[] = new Array<boolean>(MaxNoOfGroups + 1).fill(false);
+  let adviserOn = loadAdviserPref();
   const obj = target.objTyp;
   const againstFleet = combatData.dTyp === Flt;
   const targetName = objectName(player, target, LongFormat);
@@ -600,27 +655,91 @@ async function engage(
     return false;
   };
 
+  const alive = (i: number): boolean => gp[i].sta !== GDst;
+
+  /** Nothing of the enemy's is left above the ground (ships and defenses in the four space shells). */
+  const spaceClear = (): boolean => {
+    for (let p: ShellPos = DpSpc; p <= SbOrb; p++) for (let t = LAM; t <= trn; t++) if (en[p][t] > 0) return false;
+    return true;
+  };
+  /** Enemy ships sitting on the ground (they can only fight what lands). */
+  const groundShips = (): string[] => {
+    const parts: string[] = [];
+    for (let t = fgt; t <= trn; t++) if (en[Grnd][t] > 0) parts.push(qty(en[Grnd][t], t));
+    return parts;
+  };
+  /** Reserve battle and the transports could now come down unopposed as far as the ground. */
+  const reserveReady = (): boolean => reserve !== null && !endBattle && spaceClear();
+
+  /**
+   * One choice of the computer's Targetting is not passed on as a default: landing the fighters
+   * (TrnAdvance moves them with the transports). On the ground the computer has them fight the
+   * legions alone, usually to the last squadron, and while they fight the transports wait.
+   * The player can still order it on the group's card.
+   */
+  const fightersToGround = (g: GroupRecord): boolean => g.typ === fgt && g.pos === SbOrb;
+
+  /**
+   * The adviser: ATTNPE.PAS Targetting, applied to the groups the player has not taken over.
+   * It may only do what the player could do on this screen: set a target, and order an advance
+   * that GroupMove allows. Statuses are put back, so the round starts from the same state as
+   * if the player had made these selections by hand. Draws no random numbers.
+   */
+  const applyAdviser = (): void => {
+    if (!adviserOn || endBattle) return;
+    const saved = gp.map((g) => ({ trg: g.trg, sta: g.sta }));
+    for (let i = 1; i <= noOfGroups; i++) if (alive(i) && !manual[i]) orders[i] = 'S';
+    if (againstFleet) fleetTargetting(noOfGroups, gp, en, ConquerAIT);
+    else worldTargetting(noOfGroups, gp, en, ConquerAIT);
+    // In a reserve battle the job is done once the way down is clear: do not send fighters to the ground.
+    const holdMoves = reserveReady();
+    for (let i = 1; i <= noOfGroups; i++) {
+      const g = gp[i];
+      if (saved[i].sta === GDst) continue;
+      if (manual[i]) g.trg = saved[i].trg;
+      else if (g.sta === GAdvc && canAdvance(g) && !holdMoves && !fightersToGround(g)) orders[i] = 'A';
+      g.sta = saved[i].sta;
+    }
+  };
+
   /* --- elements --- */
   const ladderEl = h('ol', { class: 'att-ladder', 'aria-label': 'The shells, from Deep space down to the ' + (againstFleet ? 'enemy fleet' : 'Ground') });
   const groupsEl = h('div', { class: 'att-groups' });
   const bulkEl = h('div', { class: 'nx-actions att-bulk', role: 'group', 'aria-label': 'Orders for all groups' });
   const lastEl = h('div', { class: 'att-last' });
+  const lastTopEl = h('p', { class: 'att-lastline', hidden: true });
+  const reserveEl = h('div', { class: 'att-reserve' });
   const logEl = h('div', { class: 'att-log', role: 'log', 'aria-live': 'polite', 'aria-label': 'Battle log', tabIndex: 0 });
   const roundEl = h('strong', { class: 'att-round-no' });
+  const planEl = h('span', { class: 'att-foot-plan' });
   const statusEl = h('span', { class: 'att-foot-status', role: 'status' });
   const footBtns = h('div', { class: 'att-foot-btns' });
-  const foot = stickyFoot(h('div', { class: 'att-foot-info' }, roundEl, statusEl), footBtns);
+  const foot = stickyFoot(h('div', { class: 'att-foot-info' }, roundEl, planEl, statusEl), footBtns);
   foot.classList.add('att-foot');
+
+  const adviserBox = h('input', {
+    type: 'checkbox', checked: adviserOn,
+    onchange: () => {
+      adviserOn = adviserBox.checked;
+      saveAdviserPref(adviserOn);
+      if (adviserOn) applyAdviser();
+      renderAll();
+    },
+  });
+  const adviserToggle = h('label', { class: 'nx-toggle att-adviser' }, adviserBox,
+    h('span', null, h('strong', null, 'Adviser plans each round'),
+      h('small', null, 'Targets and moves are filled in for you; change any group to take it over.')));
 
   const body = h('div', { class: 'att att-battle-body' },
     h('details', { class: 'nx-details att-explain' },
       h('summary', null, 'How a battle works'),
       h('p', null, explainer(againstFleet))),
+    reserveEl,
     h('div', { class: 'att-grid' },
       h('section', { class: 'att-col-zone', 'aria-label': 'Battle zone' },
-        section('Battle zone'), ladderEl),
+        lastTopEl, section('Battle zone'), ladderEl),
       h('section', { class: 'att-col-groups', 'aria-label': 'Your groups' },
-        section('Your groups'), bulkEl, groupsEl),
+        section('Your groups'), adviserToggle, bulkEl, groupsEl),
       h('section', { class: 'att-col-after', 'aria-label': 'Last round and battle log' },
         section('Last round'), lastEl,
         h('details', { class: 'nx-details att-logbox', open: true }, h('summary', null, 'Battle log'), logEl))),
@@ -636,12 +755,12 @@ async function engage(
   const groupWords = (g: GroupRecord): string =>
     qty(g.num, g.typ) + (isTransport(g.typ) ? (g.gat > 0 ? ' carrying ' + qty(g.gat, g.gatTyp) : ', empty') : '');
 
-  const alive = (i: number): boolean => gp[i].sta !== GDst;
-  const movers = (): number => {
-    let n = 0;
-    for (let i = 1; i <= noOfGroups; i++) if (alive(i) && orders[i] !== 'S') n++;
-    return n;
-  };
+  /** The group's fire will reach something this round (as far as the screen's own numbers tell). */
+  const fires = (g: GroupRecord): boolean =>
+    g.trg !== NoRes && inRangeOfDefense(g.typ, g.trg, g.pos) && en[g.pos][g.trg] > 0;
+  /** The move order that will really be carried out (GroupMove legality). */
+  const move = (i: number): MoveOrder =>
+    orders[i] === 'A' && canAdvance(gp[i]) ? 'A' : orders[i] === 'R' && canRetreat(gp[i]) ? 'R' : 'S';
 
   /* --- the ladder --- */
   const renderLadder = (): void => {
@@ -652,13 +771,13 @@ async function engage(
       for (let i = 1; i <= noOfGroups; i++) {
         const g = gp[i];
         if (alive(i) && g.pos === p) {
-          const moving = !endBattle && orders[i] !== 'S';
+          const mv = endBattle ? 'S' : move(i);
           mine.appendChild(h('span', { class: 'att-chip own' },
             h('b', { title: 'Group ' + i }, String(i)),
             ' ' + qty(g.num, g.typ),
             isTransport(g.typ) && g.gat > 0 ? h('small', null, ' + ' + qty(g.gat, g.gatTyp)) : null,
-            moving ? h('em', { title: orders[i] === 'A' ? 'Ordered to advance' : 'Ordered to fall back' },
-              orders[i] === 'A' ? ' ↓' : ' ↑', h('span', { class: 'att-sr' }, orders[i] === 'A' ? ' advancing' : ' falling back')) : null));
+            mv !== 'S' ? h('em', { title: mv === 'A' ? 'Ordered to advance' : 'Ordered to fall back' },
+              mv === 'A' ? ' ↓' : ' ↑', h('span', { class: 'att-sr' }, mv === 'A' ? ' advancing' : ' falling back')) : null));
         }
       }
 
@@ -721,12 +840,27 @@ async function engage(
     return 'Stays ' + inShell(g.pos) + '.';
   };
 
+  /** The group's whole plan for this round as a phrase: "fire at the 88 fighter squadrons here, then advance to Orbit". */
+  const planText = (i: number): string => {
+    const g = gp[i];
+    const mv = move(i);
+    const landed = g.typ === men || g.typ === nnj;
+    const parts: string[] = [];
+    if (fires(g)) parts.push((landed ? 'fight the ' : 'fire at the ') + qty(en[g.pos][g.trg], g.trg) + ' here');
+    if (mv === 'A') {
+      parts.push(g.pos + 1 === Grnd && isTransport(g.typ) && g.gat > 0
+        ? 'land the ' + qty(g.gat, g.gatTyp) : 'advance to ' + (g.pos + 1 === Grnd ? 'the Ground' : ShellName[g.pos + 1]));
+    } else if (mv === 'R') parts.push('fall back to ' + ShellName[g.pos - 1]);
+    if (parts.length === 0) return g.trg === NoRes ? 'hold fire and wait' : 'hold — nothing in range';
+    return parts.join(', then ');
+  };
+
   /* --- the group cards --- */
-  let afterOrderChange: (() => void)[] = [];
+  let painters: (() => void)[] = [];
 
   const renderGroups = (): void => {
     clear(groupsEl);
-    afterOrderChange = [];
+    painters = [];
     for (let i = 1; i <= noOfGroups; i++) {
       const g = gp[i];
       const dead = g.sta === GDst;
@@ -751,19 +885,35 @@ async function engage(
         continue;
       }
 
+      /** The player touched this group's orders: it is theirs until handed back. */
+      const takeOver = (): void => {
+        if (adviserOn) manual[i] = true;
+      };
+
+      /* the plan, in words */
+      const planTag = h('span', { class: 'att-plan-tag' });
+      const planWords = h('span', null);
+      const planWarn = h('p', { class: 'att-hint warn', hidden: true });
+      const keptUp = h('p', { class: 'att-hint', hidden: true },
+        'The adviser does not land fighters: on the ground they would fight the defenders alone. Order it yourself if you want it.');
+      const handBack = h('button', {
+        type: 'button', class: 'nx-act att-small att-handback',
+        onclick: () => {
+          manual[i] = false;
+          applyAdviser();
+          renderAll();
+          groupsEl.querySelector<HTMLElement>('[data-group="' + i + '"] summary')?.focus();
+        },
+      }, 'Let the adviser decide');
+
       /* target (GroupTarget) */
       const hintEl = h('p', { class: 'att-hint' });
-      const paintHint = (): void => {
-        const t = targetHint(g);
-        hintEl.textContent = (t.warn ? '⚠ ' : '') + t.text;
-        hintEl.classList.toggle('warn', t.warn);
-      };
       const sel = h('select', {
         class: 'att-select', id: 'att-trg-' + i,
         onchange: () => {
           g.trg = Number(sel.value); // GroupTarget
-          paintHint();
-          renderFoot();
+          takeOver();
+          ordersChanged();
         },
       });
       const opt = (t: AttackTypes): HTMLOptionElement => h('option', { value: String(t), selected: t === g.trg },
@@ -778,21 +928,21 @@ async function engage(
       sel.appendChild(ships);
       sel.appendChild(defenses);
       sel.appendChild(troops);
-      paintHint();
 
       /* move (GroupMove): only the legal orders are offered */
       const adv = canAdvance(g);
       const ret = canRetreat(g);
       const moveNote = h('p', { class: 'att-hint' });
       let moveEl: HTMLElement;
+      const btns: { v: MoveOrder; el: HTMLButtonElement }[] = [];
       if (adv || ret) {
         const seg = h('div', { class: 'att-seg', role: 'group', 'aria-label': 'Move order of group ' + i });
-        const btns: { v: MoveOrder; el: HTMLButtonElement }[] = [];
         const add = (v: MoveOrder, label: string, sub: string): void => {
           const b = h('button', {
             type: 'button',
             onclick: () => {
               orders[i] = v;
+              takeOver();
               ordersChanged();
             },
           }, h('span', null, label), sub ? h('small', null, sub) : null);
@@ -802,30 +952,52 @@ async function engage(
         add('S', 'Hold', 'stay here');
         if (adv) add('A', 'Advance', '↓ ' + ShellName[g.pos + 1]);
         if (ret) add('R', 'Fall back', '↑ ' + ShellName[g.pos - 1]);
-        afterOrderChange.push(() => {
-          for (const b of btns) {
-            b.el.classList.toggle('on', orders[i] === b.v);
-            b.el.setAttribute('aria-pressed', String(orders[i] === b.v));
-          }
-          moveNote.textContent = moveHint(i);
-        });
         moveEl = seg;
       } else {
         moveEl = h('div', { class: 'att-nomove' }, 'Cannot move');
-        moveNote.textContent = moveHint(i);
       }
 
-      groupsEl.appendChild(h('div', { class: 'nx-card att-g' },
-        head,
+      const ctl = h('details', { class: 'att-ctl', open: openCtl[i] || !adviserOn },
+        h('summary', null, 'Change orders'),
         h('label', { class: 'att-field', for: 'att-trg-' + i }, h('span', null, 'Fire at'), sel),
         hintEl,
         h('div', { class: 'att-field att-field-move' }, h('span', { 'aria-hidden': 'true' }, 'Move'), moveEl),
-        moveNote));
+        moveNote);
+      ctl.addEventListener('toggle', () => {
+        openCtl[i] = ctl.open;
+      });
+
+      painters.push(() => {
+        planTag.textContent = !adviserOn ? 'Orders' : manual[i] ? 'Your orders' : 'Adviser’s plan';
+        planTag.classList.toggle('mine', adviserOn && manual[i]);
+        planWords.textContent = cap(planText(i)) + '.';
+        handBack.hidden = !(adviserOn && manual[i]);
+        const t = targetHint(g);
+        hintEl.textContent = (t.warn ? '⚠ ' : '') + t.text;
+        hintEl.classList.toggle('warn', t.warn);
+        // a target that cannot be hit deserves saying even while the controls are folded away
+        planWarn.hidden = !(t.warn && g.trg !== NoRes && en[g.pos][g.trg] > 0);
+        planWarn.textContent = '⚠ ' + t.text;
+        keptUp.hidden = !(adviserOn && !manual[i] && !againstFleet && fightersToGround(g) && move(i) === 'S' && !fires(g));
+        for (const b of btns) {
+          b.el.classList.toggle('on', orders[i] === b.v);
+          b.el.setAttribute('aria-pressed', String(orders[i] === b.v));
+        }
+        moveNote.textContent = moveHint(i);
+      });
+
+      groupsEl.appendChild(h('div', { class: 'nx-card att-g', dataset: { group: String(i) } },
+        head,
+        h('p', { class: 'att-plan' }, planTag, planWords),
+        planWarn,
+        keptUp,
+        handBack,
+        ctl));
     }
 
-    /* orders for every group at once */
+    /* orders for every group at once (the adviser does this job when it is on) */
     clear(bulkEl);
-    if (!endBattle) {
+    if (!endBattle && !adviserOn) {
       let canAny = false;
       for (let i = 1; i <= noOfGroups; i++) if (alive(i) && canAdvance(gp[i])) canAny = true;
       bulkEl.appendChild(h('button', {
@@ -845,7 +1017,8 @@ async function engage(
         },
       }, 'All hold'));
     }
-    for (const f of afterOrderChange) f();
+    adviserToggle.hidden = endBattle;
+    for (const f of painters) f();
   };
 
   /* --- last round (AttackDetails) --- */
@@ -875,11 +1048,12 @@ async function engage(
 
   const renderLast = (): void => {
     clear(lastEl);
+    lastTopEl.hidden = roundNo === 0;
     if (roundNo === 0) {
-      lastEl.appendChild(h('p', { class: 'att-none' },
-        'No shots fired yet. Give your groups targets and orders, then press Engage to fight the first round.'));
+      lastEl.appendChild(h('p', { class: 'att-none' }, 'No shots fired yet.'));
       return;
     }
+    lastTopEl.textContent = 'Round ' + roundNo + ': ' + roundSentence().replace(/^Y/, 'y');
     let anyDetail = false;
     for (let t = LAM; t <= nnj; t++) if (details[t][0] !== 0) anyDetail = true;
     const det = anyDetail ? h('details', { class: 'nx-details att-details' },
@@ -910,13 +1084,14 @@ async function engage(
       const k = ev.key.toLowerCase();
       if (endBattle) return k === ' ' ? true : undefined;
       if (k === 'e') doEngage();
-      else if (k === 'r') void doRetreat();
+      else if (k === 'r') void doRetreat(false);
       return undefined;
     },
   });
 
-  const engageBtn = h('button', { type: 'button', class: 'btn primary att-engage', title: 'Fight one round (E)', onclick: () => doEngage() }, 'Engage');
-  const retreatBtn = h('button', { type: 'button', class: 'btn', title: 'Break off the attack (R)', onclick: () => void doRetreat() }, 'Retreat');
+  const engageBtn = h('button', { type: 'button', class: 'btn primary att-engage', title: 'Carry out this round (E)', onclick: () => doEngage() }, 'Engage');
+  const retreatBtn = h('button', { type: 'button', class: 'btn att-retreat', title: 'Break off the attack (R)', onclick: () => void doRetreat(false) }, 'Retreat');
+  const bringBtn = h('button', { type: 'button', class: 'btn primary att-bring', onclick: () => void doRetreat(true) }, 'Bring in the transports');
 
   /** A world never surrenders while the attacker has neither transports nor landed troops (EnemySurrenders). */
   const cannotConquer = (): boolean => {
@@ -928,9 +1103,73 @@ async function engage(
     return true;
   };
 
-  const noneFiring = (): boolean => {
-    for (let i = 1; i <= noOfGroups; i++) if (alive(i) && gp[i].trg !== NoRes) return false;
-    return true;
+  /** What pressing the main button does this round, in words, and what to call the button. */
+  const roundPlan = (): { text: string; label: string; idle: boolean } => {
+    const fire = new Map<number, number[]>();
+    const moves = new Map<string, number[]>();
+    const idle: number[] = [];
+    let live = 0;
+    let anyA = false;
+    let anyR = false;
+    for (let i = 1; i <= noOfGroups; i++) {
+      if (!alive(i)) continue;
+      live++;
+      const g = gp[i];
+      const f = fires(g);
+      const mv = move(i);
+      if (f) fire.set(g.trg, [...(fire.get(g.trg) ?? []), i]);
+      if (mv !== 'S') {
+        const dest = mv === 'A' ? g.pos + 1 : g.pos - 1;
+        const key = mv + dest;
+        moves.set(key, [...(moves.get(key) ?? []), i]);
+        if (mv === 'A') anyA = true;
+        else anyR = true;
+      }
+      if (!f && mv === 'S') idle.push(i);
+    }
+    const who = (nums: number[]): { name: string; s: string } =>
+      nums.length === live && live > 1 ? { name: 'all groups', s: '' } : { name: groupList(nums), s: nums.length === 1 ? 's' : '' };
+    const pieces: string[] = [];
+    for (const [trg, nums] of fire) {
+      const w = who(nums);
+      pieces.push(w.name + ' fire' + w.s + ' at ' + Plain[trg]);
+    }
+    for (const [key, nums] of moves) {
+      const w = who(nums);
+      const dest = Number(key.slice(1));
+      const place = dest === Grnd ? 'the Ground' : ShellName[dest];
+      pieces.push((fire.size ? 'then ' : '') + w.name + (key[0] === 'A' ? ' advance' + w.s + ' to ' : ' fall' + w.s + ' back to ') + place);
+    }
+    if (idle.length && pieces.length) {
+      const w = who(idle);
+      pieces.push(w.name + ' wait' + w.s);
+    }
+    const anyFire = fire.size > 0;
+    const anyMove = anyA || anyR;
+    const mvWord = anyA && anyR ? 'move' : anyA ? 'advance' : 'fall back';
+    const label = anyFire && anyMove ? 'Fire and ' + mvWord : anyFire ? 'Fire' : anyMove ? cap(mvWord) : 'Wait a round';
+    return { text: pieces.length ? cap(pieces.join('; ')) + '.' : '', label, idle: !anyFire && !anyMove };
+  };
+
+  const renderReserve = (): void => {
+    clear(reserveEl);
+    if (reserve === null) return;
+    if (!reserveReady()) {
+      reserveEl.appendChild(h('p', { class: 'att-reserve-note' },
+        h('strong', null, 'Transports in reserve. '),
+        reserve + ' waits in this sector, out of the battle. The warships cannot take the world alone: '
+        + 'clear the defenses, then bring in the transports.'));
+      return;
+    }
+    const left = groundShips();
+    reserveEl.appendChild(h('div', { class: 'att-reserve-ready', role: 'status' },
+      h('strong', null, left.length ? 'The way down is clear' : 'Defenses are down'),
+      h('p', null, left.length
+        ? 'Nothing of the enemy’s is left in space. ' + cap(andList(left)) + ' still wait' + (left.length === 1 && /^1 /.test(left[0]) ? 's' : '')
+          + ' on the ground and will fight whatever lands. Bring in the transports now, or send fighters down first.'
+        : 'Only ground troops are left. Break off, let the transports rejoin, and attack again with the whole fleet.'),
+      h('button', { type: 'button', class: 'btn primary att-bring', onclick: () => void doRetreat(true) },
+        left.length ? 'Bring in the transports' : 'Defenses are down — bring in the transports')));
   };
 
   const renderFoot = (): void => {
@@ -939,8 +1178,8 @@ async function engage(
       roundEl.textContent = result === DefConqueredART ? '✓ The enemy has surrendered'
         : result === AttDestroyedART ? '✕ All groups destroyed' : '↩ Retreated';
       roundEl.className = 'att-round-no ' + tone;
-      statusEl.textContent = 'Battle over after ' + roundNo + ' round' + (roundNo === 1 ? '' : 's') + '.';
-      statusEl.classList.remove('warn');
+      planEl.textContent = 'Battle over after ' + roundNo + ' round' + (roundNo === 1 ? '' : 's') + '.';
+      statusEl.textContent = '';
       if (!footBtns.querySelector('.att-continue')) {
         clear(footBtns);
         const btn = h('button', { type: 'button', class: 'btn primary att-continue', onclick: () => handle.close(true) }, 'See the result');
@@ -949,32 +1188,40 @@ async function engage(
       }
       return;
     }
+    const plan = roundPlan();
+    const ready = reserveReady();
     roundEl.textContent = 'Round ' + (roundNo + 1);
-    const n = movers();
-    if (cannotConquer()) {
-      statusEl.textContent = '⚠ No transports or troops left: this world cannot be taken now. Consider retreating.';
-      statusEl.classList.add('warn');
-    } else if (noneFiring()) {
-      statusEl.textContent = '⚠ Every group is holding fire. Choose targets (“Fire at”) or nobody will shoot.';
-      statusEl.classList.add('warn');
-    } else {
-      statusEl.textContent = n > 0 ? n + ' group' + (n === 1 ? '' : 's') + ' will move after firing.'
-        : roundNo > 0 ? 'Last round: ' + roundSentence().replace(/^Y/, 'y') : 'All groups hold position.';
-      statusEl.classList.remove('warn');
-    }
-    if (!engageBtn.isConnected) {
-      footBtns.appendChild(retreatBtn);
-      footBtns.appendChild(engageBtn);
+    planEl.textContent = !plan.idle ? plan.text
+      : ready ? 'The way down is clear: bring in the transports.'
+        : 'No group has a target or orders — nothing will happen except enemy fire.';
+    planEl.classList.toggle('warn', plan.idle && !ready);
+    engageBtn.textContent = plan.label;
+    engageBtn.classList.toggle('primary', !plan.idle && !ready);
+
+    let status = '';
+    if (ready) status = plan.idle ? '' : 'The way down is clear: you can bring in the transports.';
+    else if (reserve === null && cannotConquer()) status = '⚠ No transports or troops left: this world cannot be taken now. Consider retreating.';
+    statusEl.textContent = status;
+    statusEl.classList.toggle('warn', status.startsWith('⚠'));
+
+    // Retreat · round button (· bring in the transports, which is the Retreat of a reserve battle)
+    const want = ready ? [engageBtn, bringBtn] : [retreatBtn, engageBtn];
+    if (want.some((b, k) => footBtns.children[k] !== b) || footBtns.children.length !== want.length) {
+      const hadFocus = footBtns.contains(document.activeElement);
+      clear(footBtns);
+      for (const b of want) footBtns.appendChild(b);
+      if (hadFocus) want[want.length - 1].focus();
     }
   };
 
   function ordersChanged(): void {
-    for (const f of afterOrderChange) f();
+    for (const f of painters) f();
     renderLadder();
     renderFoot();
   }
 
   const renderAll = (): void => {
+    renderReserve();
     renderLadder();
     renderGroups();
     renderLast();
@@ -1046,41 +1293,53 @@ async function engage(
         }
       }
       groupEngage();
+      // the adviser's plan for the next round (selections only; nothing is resolved here)
+      applyAdviser();
     } finally {
       busy = false;
       renderAll();
       showOutcome();
-      if (!endBattle) engageBtn.focus();
+      if (!endBattle) (reserveReady() ? bringBtn : engageBtn).focus();
     }
   }
 
-  /** Pascal GroupRetreat. */
-  async function doRetreat(): Promise<void> {
+  /**
+   * Pascal GroupRetreat. `bring`: the Retreat of a reserve battle whose purpose is to fetch the
+   * transports; the same retreat, after which the sheet closes by itself.
+   */
+  async function doRetreat(bring: boolean): Promise<void> {
     if (busy || endBattle) return;
     busy = true;
     let fought = false;
     try {
-      if (await yesNo('Retreat',
-        ['Are you sure?', 'The attack is broken off after one last exchange of fire, and the fleet stays in this sector.'],
-        false, 'Yes, retreat', 'No, fight on')) {
+      const lines = bring
+        ? ['Are you sure?', 'The warships break off after one last exchange of fire — harmless when nothing of the enemy’s can '
+          + 'reach them — and the transports rejoin the fleet. Then you can attack again with everything.']
+        : ['Are you sure?', 'The attack is broken off after one last exchange of fire, and the fleet stays in this sector.'];
+      if (await yesNo(bring ? 'Bring in the transports' : 'Retreat', lines, false,
+        bring ? 'Yes, break off' : 'Yes, retreat', 'No, fight on')) {
         attReport('ALL GROUPS RETREATING', 'att-big');
         result = AttRetreatsART;
         groupEngage();
         endBattle = true;
         fought = true;
+        bringIn = bring;
       }
     } finally {
       busy = false;
       renderAll();
       if (fought) showOutcome();
     }
+    // fetching the transports: straight on to the next attack unless the last exchange went wrong
+    if (fought && bring && result === AttRetreatsART) handle.close(true);
   }
 
   attReport(entry);
+  applyAdviser();
   renderAll();
   engageBtn.focus();
   await handle.promise;
-  return { result, casualties, killed };
+  return { result, casualties, killed, bringIn: bringIn && (result as AttackResultTypes) === AttRetreatsART };
 }
 
 /* ----------------------------------------------------------------- CleanUp */
@@ -1181,7 +1440,8 @@ function proclamation(target: IDNumber): string[] {
 
 /**
  * The card that closes a battle: how it ended, the adviser's (original) words, the losses
- * of both sides by type and whatever was captured.
+ * of both sides by type and whatever was captured. With `again`, a primary button offers
+ * that follow-up; resolves true when it is chosen.
  */
 async function resultCard(o: {
   title: string;
@@ -1194,7 +1454,10 @@ async function resultCard(o: {
   enemyLost?: AttackArray;
   enemyNote?: string;
   gains?: (Node | null)[];
-}): Promise<void> {
+  /** Shown right under the adviser's words (the fate of transports held in reserve). */
+  note?: Node | null;
+  again?: string;
+}): Promise<boolean> {
   const mark = o.tone === 'good' ? '✓' : o.tone === 'bad' ? '✕' : '↩';
   const gains = (o.gains ?? []).filter((n): n is Node => n !== null);
   const body = h('div', { class: 'att att-result' },
@@ -1204,17 +1467,24 @@ async function resultCard(o: {
     o.message instanceof HTMLElement
       ? h('div', { class: 'att-advisor att-scroll' }, o.message)
       : o.message.length ? h('div', { class: 'att-advisor' }, o.message.map((l) => h('p', null, l))) : null,
+    o.note ? h('div', null, section('Transports in reserve'), card(o.note)) : null,
     gains.length ? h('div', null, section('Captured'), card(...gains)) : null,
     section(o.lostLabel ?? 'Your losses'), card(lossGrid(o.lost)),
     o.enemyLost ? section('Enemy losses') : null,
     o.enemyLost ? card(lossGrid(o.enemyLost), o.enemyNote ? h('p', { class: 'att-note' }, o.enemyNote) : null) : null);
-  await openDialog<true>({
+  const r = await openDialog<boolean>({
     title: o.title,
     body,
     width: 'min(96vw, 36rem)',
-    buttons: [{ label: 'Continue', kind: 'primary', action: () => true }],
-    onKey: (ev) => (ev.key === ' ' ? true : undefined),
+    buttons: o.again
+      ? [
+        { label: o.again, kind: 'primary', action: () => true },
+        { label: 'Not now', kind: 'cancel', action: () => false },
+      ]
+      : [{ label: 'Continue', kind: 'primary', action: () => false }],
+    onKey: (ev) => (ev.key === ' ' && !o.again ? false : undefined),
   });
+  return r === true;
 }
 
 /**
@@ -1224,11 +1494,17 @@ async function resultCard(o: {
  * The original's separate windows (OldShipsFound, the ending message, EmpireConquestReport)
  * are shown together on one result card after ResolveAttack; AskToCapture is still asked
  * first, because its answer goes into ResolveAttack. Calls and random draws keep their order.
+ *
+ * `reserveID`: the fleet of transports that was kept out of this battle (see attackCommand).
+ * After ResolveAttack it rejoins the attacking fleet if that still exists (the engine calls of
+ * the Abort/join command); otherwise it stays where it is. Resolves true when the player
+ * wants to attack the same target again with the reunited fleet.
  */
 async function cleanUp(
   ui: UIContext, result: AttackResultTypes, fltID: IDNumber, target: IDNumber,
   casualties: AttackArray, killed: AttackArray, hkSurprise: boolean,
-): Promise<void> {
+  reserveID: IDNumber | null = null, straightOn = false,
+): Promise<boolean> {
   const player = G.player;
   // PASCAL-BUG: Capture is an uninitialised local unless AskToCapture runs; false here.
   let capture = false;
@@ -1236,7 +1512,7 @@ async function cleanUp(
   const targetName = objectName(player, target, LongFormat);
   const fleetName = objectName(player, fltID, LongFormat);
   const gains: (Node | null)[] = [];
-  let surrendered: string[] = [];
+  const surrendered: string[] = [];
 
   restoreCombatant(fltID, casualties);
   restoreCombatant(target, killed);
@@ -1339,6 +1615,25 @@ async function cleanUp(
   const booty = resolveAttack(result, fltID, target, hkSurprise, capture, casualties, killed);
   ui.refresh();
 
+  /* the transports held in reserve: rejoin the fleet, or stay behind if it is gone */
+  let merged = false;
+  let reserveNote: Node | null = null;
+  if (reserveID !== null && G.setOfActiveFleets.has(reserveID.index)) {
+    const fleetLives = result !== AttDestroyedART && G.setOfActiveFleets.has(fltID.index)
+      && getStatus(fltID) === player && sameXY(getCoord(fltID), getCoord(reserveID));
+    if (fleetLives) {
+      // FLTCOMM.PAS AbortFleetCommand, joining one fleet with another
+      abortFleet(reserveID, fltID, true);
+      destroyFleet(reserveID);
+      merged = true;
+      reserveNote = h('p', null, 'The transports, with all their troops and cargo, have rejoined ' + fleetName + '.');
+    } else {
+      reserveNote = h('p', null, 'The transports took no part in the battle and are safe: they wait in this sector as a separate fleet, ',
+        h('strong', null, objectName(player, reserveID, LongFormat)), ', with all their troops and cargo.');
+    }
+    ui.refresh();
+  }
+
   if (result === DefConqueredART) {
     if (target.objTyp === Flt) {
       if (surrendered.length) {
@@ -1365,115 +1660,190 @@ async function cleanUp(
     await resultCard({
       title: 'Attack', tone: 'good',
       headline: 'Victory', sub: cap(targetName) + ' has surrendered to ' + fleetName + '.',
-      message, lost: casualties, enemyLost: killedInBattle, enemyNote, gains,
+      message, lost: casualties, enemyLost: killedInBattle, enemyNote, gains, note: reserveNote,
     });
   } else if (result === AttDestroyedART) {
     await resultCard({
       title: 'Attack', tone: 'bad',
       headline: 'Defeat', sub: fleetName + ' was destroyed attacking ' + targetName + '.',
-      message, lost: casualties, enemyLost: killedInBattle, enemyNote,
+      message, lost: casualties, enemyLost: killedInBattle, enemyNote, note: reserveNote,
       lostLabel: fleetHadMore ? 'Lost in the battle (the rest of the fleet was lost with it)' : 'Your losses',
     });
   } else if (result === AttRetreatsART) {
-    await resultCard({
+    // "Bring in the transports": the battle sheet has just shown the losses; go straight on
+    if (straightOn && merged) return true;
+    return resultCard({
       title: 'Attack', tone: 'warn',
       headline: 'Retreated', sub: fleetName + ' broke off its attack on ' + targetName + '.',
-      message, lost: casualties, enemyLost: killedInBattle, enemyNote,
+      message, lost: casualties, enemyLost: killedInBattle, enemyNote, note: reserveNote,
+      again: merged ? 'Attack again with the whole fleet' : undefined,
     });
   }
+  return false;
 }
 
 /* ---------------------------------------------------------- AttackCommand */
+
+/** How many fleets the player has in space (PLAYTURN.PAS TrapCommandErrors counts them for a launch). */
+function fleetsInSpace(player: number): number {
+  let n = 0;
+  for (let i = 1; i <= MaxNoOfFleets; i++) if (G.setOfFleetsOf[player].has(i)) n++;
+  return n;
+}
 
 /**
  * Pascal: PROCEDURE AttackCommand(FltID: IDNumber);
  *
  * fltID: must be a fleet, active, belonging to the player, with a target at its coordinates
  * (checked by game.ts).
+ *
+ * Port additions that use only what the player could do with other commands:
+ *  - "transports in reserve": before the battle the transports and all cargo are deployed as
+ *    a second fleet in the same sector (Deploy from a fleet), and joined back afterwards
+ *    (Abort/join) — the old trick of splitting the fleet so the transports are not shot at
+ *    while the warships clear the defenses;
+ *  - after a retreat with the reserve rejoined, the attack can be repeated at once on the same
+ *    target (the same as issuing Attack again).
  */
 export async function attackCommand(ui: UIContext, fltID: IDNumber): Promise<void> {
-  const player = G.player;
   try {
-    // A lone construction site or gate is destroyed without further questions, so the
-    // target menu is kept there as the player's chance to back out (as in the original).
-    const target = await getTarget(ui, fltID, 'Attack', (t) => t.objTyp === Con || t.objTyp === Gate, (t, emp) => {
-      if (t.objTyp === Flt) return 'Fight ' + ownerWords(emp) + ' fleet in this sector, round by round.';
-      if (t.objTyp === Con || t.objTyp === Gate) {
-        return cap(ownerWords(emp)) + ' ' + ObjName[t.objTyp] + '. There is no battle: choosing it destroys it at once.';
-      }
-      return 'Fight for ' + ownerWords(emp) + ' ' + ObjName[t.objTyp] + ', round by round, and take it if it surrenders.';
-    });
-    if (target === null) return;
-
-    const hkSurprise = forcesUnknown(fltID, target);
-
-    if (target.objTyp === Pln || target.objTyp === Base || target.objTyp === Flt) {
-      const fleetName = objectName(player, fltID, LongFormat);
-      const targetName = objectName(player, target, LongFormat);
-      const heading = fleetName + ' ready to attack ' + targetName + '.';
-
-      let noOfGroups = 0;
-      let gp: GroupArray = newGroupArray();
-      for (;;) {
-        // (display only) what the standard configuration would be; DefaultDistribution reads
-        // the fleet and fills a scratch array, nothing else.
-        const preview = newGroupArray();
-        const previewN = defaultDistribution(fltID, preview);
-        const previewList = h('ul', { class: 'att-list' });
-        for (let i = 1; i <= previewN; i++) {
-          const g = preview[i];
-          previewList.appendChild(h('li', null, 'Group ' + i + ': ' + qty(g.num, g.typ)
-            + (isTransport(g.typ) ? (g.gat > 0 ? ' carrying ' + qty(g.gat, g.gatTyp) : ', empty') : '')));
-        }
-
-        // 'Standard battle configuration (Y/n) ? ' — Esc aborts the attack.
-        const ans = await chooseCard('Attack', heading, [
-          {
-            title: 'Standard configuration',
-            desc: 'One group for each kind of ship; the transports carry as many troops as fit '
-              + '(ninja legions if the fleet has any, otherwise legions).',
-            extra: previewN > 0 ? previewList : null,
-          },
-          {
-            title: 'Custom configuration…',
-            desc: 'Split the fleet into up to ' + MaxNoOfGroups + ' groups yourself, for example to send ships in waves '
-              + 'or to hold part of the fleet out of the fight.',
-          },
-        ]);
-        if (ans === null) return;
-        if (ans === 1) {
-          const r = await getGroups(fltID, heading);
-          if (r === null) continue;
-          noOfGroups = r.noOfGp;
-          gp = r.group;
-        } else {
-          gp = newGroupArray();
-          noOfGroups = defaultDistribution(fltID, gp);
-        }
-        break;
-      }
-
-      if (noOfGroups > 0) {
-        // entries above noOfGroups are never read by the engine, but keep them well-formed
-        for (let i = noOfGroups + 1; i <= MaxNoOfGroups; i++) gp[i] = newGroupRecord();
-        const combatData = calculateCombatData(player, fltID, target);
-        const en = getEnemy(target);
-
-        const out = await engage(target, fleetName + ' attacks ' + targetName, noOfGroups, gp, en, combatData);
-        await cleanUp(ui, out.result, fltID, target, out.casualties, out.killed, hkSurprise);
-      }
-    } else if (target.objTyp === Con || target.objTyp === Gate) {
-      /* TakeOverConOrGate */
-      const nameStr = objectName(player, target, LongFormat);
-      destroyConstructionOrGate(player, hkSurprise, target);
-      ui.refresh();
-      await notice([nameStr + ' has been destroyed.'], 'Attack');
+    let again: IDNumber | null = null;
+    for (;;) {
+      again = await attackOnce(ui, fltID, again);
+      if (again === null) break;
     }
   } finally {
     ui.refresh();
     ui.message('');
     ui.error('');
   }
+}
+
+/** One Attack command. `sameTarget`: the target of the attack being repeated (no target menu then). Resolves with the target to attack again, or null. */
+async function attackOnce(ui: UIContext, fltID: IDNumber, sameTarget: IDNumber | null): Promise<IDNumber | null> {
+  const player = G.player;
+  // A lone construction site or gate is destroyed without further questions, so the
+  // target menu is kept there as the player's chance to back out (as in the original).
+  const target = sameTarget ?? await getTarget(ui, fltID, 'Attack', (t) => t.objTyp === Con || t.objTyp === Gate, (t, emp) => {
+    if (t.objTyp === Flt) return 'Fight ' + ownerWords(emp) + ' fleet in this sector, round by round.';
+    if (t.objTyp === Con || t.objTyp === Gate) {
+      return cap(ownerWords(emp)) + ' ' + ObjName[t.objTyp] + '. There is no battle: choosing it destroys it at once.';
+    }
+    return 'Fight for ' + ownerWords(emp) + ' ' + ObjName[t.objTyp] + ', round by round, and take it if it surrenders.';
+  });
+  if (target === null) return null;
+
+  let hkSurprise = forcesUnknown(fltID, target);
+
+  if (target.objTyp === Pln || target.objTyp === Base || target.objTyp === Flt) {
+    const fleetName = objectName(player, fltID, LongFormat);
+    const targetName = objectName(player, target, LongFormat);
+    const heading = fleetName + ' ready to attack ' + targetName + '.';
+
+    let noOfGroups = 0;
+    let gp: GroupArray = newGroupArray();
+    let reserveID: IDNumber | null = null;
+    for (;;) {
+      // (display only) what the standard configuration would be; DefaultDistribution reads
+      // the fleet and fills a scratch array, nothing else.
+      const preview = newGroupArray();
+      const previewN = defaultDistribution(fltID, preview);
+      const previewList = h('ul', { class: 'att-list' });
+      let transports = 0;
+      let warGroups = 0;
+      for (let i = 1; i <= previewN; i++) {
+        const g = preview[i];
+        if (isTransport(g.typ)) transports += g.num;
+        else warGroups++;
+        previewList.appendChild(h('li', null, 'Group ' + i + ': ' + qty(g.num, g.typ)
+          + (isTransport(g.typ) ? (g.gat > 0 ? ' carrying ' + qty(g.gat, g.gatTyp) : ', empty') : '')));
+      }
+
+      type Choice = 'standard' | 'reserve' | 'custom';
+      const kinds: Choice[] = ['standard'];
+      const cards: CardOption[] = [{
+        title: 'Standard configuration',
+        desc: 'One group for each kind of ship; the transports carry as many troops as fit '
+          + '(ninja legions if the fleet has any, otherwise legions).',
+        extra: previewN > 0 ? previewList : null,
+      }];
+      // Transports in reserve: only against a world or base, and only if there is something to hold back and something to fight with
+      if (target.objTyp !== Flt && transports > 0 && warGroups > 0) {
+        const full = fleetsInSpace(player) >= NoOfFleetsPerEmpire;
+        kinds.push('reserve');
+        cards.push({
+          title: 'Standard, transports in reserve',
+          desc: 'Keep the transports and their troops out of this battle: they wait as a separate fleet in this sector, out of '
+            + 'the enemy’s reach, while the warships fight. A world cannot be taken without troops, so once its defenses are '
+            + 'down you retreat, the transports rejoin, and you attack again with everything.',
+          extra: full ? h('span', { class: 'att-opt-why' }, 'Not possible now: the reserve needs a fleet of its own and you already have '
+            + NoOfFleetsPerEmpire + ' fleets in space, the most allowed.') : null,
+          disabled: full,
+        });
+      }
+      kinds.push('custom');
+      cards.push({
+        title: 'Custom configuration…',
+        desc: 'Split the fleet into up to ' + MaxNoOfGroups + ' groups yourself, for example to send ships in waves '
+          + 'or to hold part of the fleet out of the fight.',
+      });
+
+      // 'Standard battle configuration (Y/n) ? ' — Esc aborts the attack.
+      const ans = await chooseCard('Attack', heading, cards);
+      if (ans === null) return null;
+      const choice = kinds[ans];
+      if (choice === 'custom') {
+        const r = await getGroups(fltID, heading);
+        if (r === null) continue;
+        noOfGroups = r.noOfGp;
+        gp = r.group;
+      } else {
+        if (choice === 'reserve') {
+          // Deploy from the fleet (FLTCOMM.PAS LaunchFleetCommand): every transport and all the
+          // cargo (cargo cannot stay behind without transports), to this same sector.
+          const sh = getShips(fltID);
+          const cr = getCargo(fltID);
+          const rsh: ShipArray = newResArray();
+          const rcr: CargoArray = newResArray();
+          rsh[jtn] = sh[jtn];
+          rsh[trn] = sh[trn];
+          for (let t = men; t <= tri; t++) rcr[t] = cr[t];
+          const newID = deployFleet(player, fltID, rsh, rcr, getCoord(fltID));
+          if (sameID(newID, EmptyQuadrant)) {
+            await notice(['I\'m sorry, ' + myLord(player) + ', there are too many fleets in space already: '
+              + 'the transports cannot wait apart. The whole fleet attacks together.'], 'Attack');
+          } else {
+            reserveID = newID;
+            // the fleet that attacks is now the warships alone, as if the player had split it by hand
+            hkSurprise = forcesUnknown(fltID, target);
+          }
+          ui.refresh();
+        }
+        gp = newGroupArray();
+        noOfGroups = defaultDistribution(fltID, gp);
+      }
+      break;
+    }
+
+    if (noOfGroups > 0) {
+      // entries above noOfGroups are never read by the engine, but keep them well-formed
+      for (let i = noOfGroups + 1; i <= MaxNoOfGroups; i++) gp[i] = newGroupRecord();
+      const combatData = calculateCombatData(player, fltID, target);
+      const en = getEnemy(target);
+
+      const out = await engage(target, fleetName + ' attacks ' + targetName, noOfGroups, gp, en, combatData,
+        reserveID !== null ? cap(objectName(player, reserveID, LongFormat)) : null);
+      const again = await cleanUp(ui, out.result, fltID, target, out.casualties, out.killed, hkSurprise, reserveID, out.bringIn);
+      return again ? target : null;
+    }
+  } else if (target.objTyp === Con || target.objTyp === Gate) {
+    /* TakeOverConOrGate */
+    const nameStr = objectName(player, target, LongFormat);
+    destroyConstructionOrGate(player, hkSurprise, target);
+    ui.refresh();
+    await notice([nameStr + ' has been destroyed.'], 'Attack');
+  }
+  return null;
 }
 
 /* ------------------------------------------------------ AutoAttackCommand */
