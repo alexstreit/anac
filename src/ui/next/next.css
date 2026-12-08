@@ -60,6 +60,17 @@ body.nx-theme .map-tip { border-radius: 8px; border-color: var(--line); backgrou
 .nx-prompt[hidden] { display: none; }
 .nx-prompt label { color: var(--white); font-weight: 600; flex: 1 1 100%; }
 .nx-prompt input { flex: 1 1 8rem; min-width: 0; width: auto; }
+.nx-prompt .cmd-typed { display: flex; gap: 0.5rem; flex: 1 1 12rem; min-width: 0; }
+.nx-prompt .cmd-type-toggle { display: none; }
+@media (pointer: coarse) {
+  .nx-prompt:not(.typing) .cmd-typed { display: none; }
+  .nx-prompt:not(.typing) .cmd-type-toggle { display: inline-flex; }
+  .nx-prompt.typing .cmd-typed { flex: 1 1 100%; }
+  .nx-prompt .cmd-hint { order: -1; }
+  .nx-prompt label { order: -2; }
+  /* iOS zooms the whole page when a field with text under 16px takes focus. */
+  input, select, textarea { font-size: 16px !important; }
+}
 .nx-prompt .cmd-hint, .nx-prompt .cmd-err { flex: 1 1 100%; font-size: 0.85em; color: var(--dim); }
 .nx-prompt .cmd-err { color: #ffb3b3; }
 .nx.picking .nx-map { outline: 2px solid var(--accent); outline-offset: -2px; }

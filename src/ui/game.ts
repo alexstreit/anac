@@ -469,7 +469,7 @@ export class GameScreen implements UIContext {
 
   protected startPick(kind: Pick['kind'], question: string, check?: (id: IDNumber) => string | null): Promise<{ xy: XYCoord; id: IDNumber; text: string } | null> {
     return new Promise((resolve) => {
-      const input = h('input', { type: 'text', class: 'text-input', maxLength: 16, autocomplete: 'off', spellcheck: false, 'aria-label': question });
+      const input = h('input', { type: 'text', class: 'text-input', maxLength: 16, autocomplete: 'off', spellcheck: false, 'aria-label': question, placeholder: kind === 'sector' ? 'e.g. 3,-2 or a name' : 'Name' });
       const finish = (v: { xy: XYCoord; id: IDNumber; text: string } | null): void => {
         this.pick = null;
         this.promptEl.hidden = true;
@@ -490,16 +490,27 @@ export class GameScreen implements UIContext {
         }
         finish({ ...r, text });
       };
+      const touch = typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches;
+      const tap = touch ? 'Tap' : 'Click';
       const hint = h('span', { class: 'cmd-hint' },
-        kind === 'sector' ? 'Click a sector on the map, or type coordinates or a name.' : 'Click it on the map, or type its name.');
+        kind === 'sector'
+          ? (touch ? 'Tap a sector on the map. Drag to pan, pinch to zoom.' : 'Click a sector on the map, or type coordinates or a name.')
+          : (touch ? 'Tap it on the map.' : `${tap} it on the map, or type its name.`));
       input.addEventListener('keydown', (ev) => {
         if (ev.key === 'Enter') { ev.preventDefault(); ev.stopPropagation(); submit(); }
         else if (ev.key === 'Escape') { ev.preventDefault(); ev.stopPropagation(); finish(null); }
       });
+      /* On a touch screen the map is the way to answer; typing is there on request and never opens the keyboard by itself. */
+      const typed = h('span', { class: 'cmd-typed' }, input,
+        h('button', { type: 'button', class: 'btn', onclick: submit }, 'OK'));
+      const toggle = h('button', {
+        type: 'button', class: 'btn cmd-type-toggle',
+        onclick: () => { this.promptEl.classList.add('typing'); input.focus(); },
+      }, 'Type instead');
       clear(this.promptEl);
+      this.promptEl.classList.remove('typing');
       this.promptEl.append(
-        h('label', null, question), input,
-        h('button', { type: 'button', class: 'btn', onclick: submit }, 'OK'),
+        h('label', null, question), typed, toggle,
         h('button', { type: 'button', class: 'btn', onclick: () => finish(null) }, 'Cancel'),
         hint,
       );
@@ -507,7 +518,7 @@ export class GameScreen implements UIContext {
       this.textEl.hidden = this.errEl.textContent === '';
       this.root.classList.add('picking');
       this.pick = { kind, resolve: finish, check };
-      input.focus();
+      if (!touch) input.focus();
     });
   }
 
