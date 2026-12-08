@@ -55,7 +55,12 @@ function trackKeyboard(): void {
     const root = document.documentElement;
     root.style.setProperty('--vvh', `${vv.height}px`);
     root.style.setProperty('--vvtop', `${vv.offsetTop}px`);
+    // iOS scrolls the whole page up to show a focused field and can leave it shifted after
+    // the keyboard closes. Once the keyboard is gone, put the page back.
+    const typing = document.activeElement instanceof HTMLInputElement || document.activeElement instanceof HTMLTextAreaElement;
+    if (!typing && (window.scrollY !== 0 || window.scrollX !== 0)) window.scrollTo(0, 0);
   };
+  document.addEventListener('focusout', () => window.setTimeout(apply, 120));
   vv.addEventListener('resize', apply);
   vv.addEventListener('scroll', apply);
   apply();

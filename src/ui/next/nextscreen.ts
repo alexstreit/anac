@@ -202,6 +202,25 @@ export class NextScreen extends GameScreen {
   private setSheet(s: SheetState): void {
     this.sheetState = s;
     this.sheetEl.dataset.state = s;
+    this.syncMapInset();
+  }
+
+  /**
+   * How much of the map the sheet covers, in CSS px, for the state it is in (not its
+   * momentary height, which is mid-animation right after a change).
+   */
+  private coveredHeight(): number {
+    if (!this.sheetEl.isConnected || getComputedStyle(this.sheetEl).position !== 'absolute') return 0;
+    const mainH = this.sheetEl.parentElement?.getBoundingClientRect().height ?? 0;
+    const rem = parseFloat(getComputedStyle(document.documentElement).fontSize) || 16;
+    // A full-height sheet hides the map anyway: plan the view for when it comes back down.
+    return this.sheetState === 'peek' ? 3.6 * rem : mainH * 0.46;
+  }
+
+  /** Tell the map how much of it the sheet covers, so it keeps the galaxy in the part you can see. */
+  private syncMapInset(): void {
+    this.map.viewInsetBottom = this.coveredHeight();
+    this.map.requestDraw();
   }
 
   private setView(v: View, sheet?: SheetState): void {
@@ -234,9 +253,7 @@ export class NextScreen extends GameScreen {
     requestAnimationFrame(() => {
       const mapRect = this.map.canvas.getBoundingClientRect();
       if (!mapRect.height) return;
-      const overlay = getComputedStyle(this.sheetEl).position === 'absolute';
-      const covered = overlay ? this.sheetEl.getBoundingClientRect().height : 0;
-      const visibleH = Math.max(80, mapRect.height - covered);
+      const visibleH = Math.max(80, mapRect.height - this.coveredHeight());
       const [x, y] = this.map.sectorCenter(s);
       const m = 40;
       let dx = 0;
@@ -274,7 +291,7 @@ export class NextScreen extends GameScreen {
     super.message(line);
     this.textEl.hidden = false;
     window.clearTimeout(this.toastTimer);
-    if (line) this.toastTimer = window.setTimeout(() => { this.msgEl.textContent = ''; }, 5000);
+    if (line) this.toastTimer = window.setTimeout(() => { this.msgEl.textContent = ''; }, 3500);
   }
 
   protected override startPick(...args: Parameters<GameScreen['startPick']>): ReturnType<GameScreen['startPick']> {
@@ -289,6 +306,7 @@ export class NextScreen extends GameScreen {
 
   override playTurn(firstView: boolean): Promise<TurnResult> {
     const p = super.playTurn(firstView);
+    this.msgEl.textContent = ''; // the yearly report already greets the player; keep the screen clear
     this.activeTab = 'info';
     this.setSheet('half');
     this.renderTabs();
@@ -299,6 +317,7 @@ export class NextScreen extends GameScreen {
 
   override refresh(): void {
     super.refresh();
+    this.syncMapInset();
     this.map.overlay.probes = probesInFlight(this.player);
     const routes: { points: XYCoord[]; loop: boolean }[] = [];
     for (let i = 1; i <= MaxNoOfFleets; i++) {
@@ -435,7 +454,7 @@ export class NextScreen extends GameScreen {
   }
 
   /** The headline card for an object, using only what the viewer is allowed to know. */
-  private summary(obj: IDNumber): HTMLElement {
+  private summary(obj: IDNumber, actions: HTMLElement | null = null): HTMLElement {
     const player = this.player;
     const own = getStatus(obj) === player;
     const stats = h('div', { class: 'nx-stats' });
@@ -481,6 +500,7 @@ export class NextScreen extends GameScreen {
       h('div', { class: 'nx-card-head' },
         h('div', null, h('h3', null, this.title(obj)), h('p', { class: 'nx-sub' }, `${this.kindOf(obj)}${this.classOf(obj)} · sector ${coordText(getCoord(obj))}`)),
         known(player, obj) || own ? this.ownerChip(getStatus(obj)) : null),
+      actions,
       stats.childElementCount ? stats : null,
       routeLine,
     );
@@ -490,7 +510,9 @@ export class NextScreen extends GameScreen {
     const acts = objectActions(this.player, obj);
     if (!acts.length) return null;
     const primary = new Set<CommandName>(['FLaunchCom', 'FDestCom', 'AttackCom']);
-    return h('div', { class: 'nx-actions', role: 'group', 'aria-label': 'Commands' },
+    // The main command first; the row scrolls sideways instead of wrapping.
+    acts.sort((a, b) => Number(primary.has(b.cmd)) - Number(primary.has(a.cmd)));
+    return h('div', { class: 'nx-actions nx-actions-row', role: 'group', 'aria-label': 'Commands' },
       acts.map((a) => h('button', {
         type: 'button', class: 'nx-act' + (primary.has(a.cmd) ? ' primary' : ''), title: a.title ?? a.label,
         onclick: () => void this.runCommand(a.cmd, a.pre),
@@ -535,9 +557,8 @@ export class NextScreen extends GameScreen {
         h('button', { type: 'button', class: 'nx-act', onclick: () => void this.runCommand('NAddCom', { coord: sel.xy }) }, 'Name this sector')));
       return;
     }
-    body.appendChild(this.summary(sel.id));
-    const acts = this.actionButtons(sel.id);
-    if (acts) body.appendChild(acts);
+    // Commands come first, right under the name, so they are on screen without scrolling.
+    body.appendChild(this.summary(sel.id, this.actionButtons(sel.id)));
     if (sel.id.objTyp === Pln && (getStatus(sel.id) === this.player || scouted(this.player, sel.id))) {
       body.appendChild(classCard(getClass(sel.id)));
     }

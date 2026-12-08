@@ -316,9 +316,36 @@ export class GalaxyMap {
 
   /* ----------------------------------------------------------- draw */
 
+  /** Height in CSS px at the bottom of the canvas that something else covers (a sheet). */
+  viewInsetBottom = 0;
+
+  /**
+   * Keep the galaxy inside the visible part of the canvas: when it is larger than the
+   * view you cannot scroll past its edge (beyond a small margin); when it is smaller it
+   * sits in the middle. Stops screen space being wasted on the void outside the galaxy.
+   */
+  protected clampView(): void {
+    const n = G.sizeOfGalaxy;
+    if (!n) return;
+    const rect = this.canvas.getBoundingClientRect();
+    if (!rect.width || !rect.height) return;
+    const margin = this.rowH * 1.2;
+    const clampAxis = (origin: number, cell: number, view: number): number => {
+      const lo = cell - margin; // galaxy starts at sector 1
+      const hi = (n + 1) * cell - view + margin;
+      if (hi <= lo) return (lo + hi) / 2; // galaxy smaller than the view: centre it
+      return Math.max(lo, Math.min(hi, origin));
+    };
+    this.originX = clampAxis(this.originX, this.cellW, rect.width);
+    this.originY = clampAxis(this.originY, this.rowH, Math.max(this.rowH * 3, rect.height - this.viewInsetBottom));
+  }
+
   requestDraw(): void {
     cancelAnimationFrame(this.raf);
-    this.raf = requestAnimationFrame(() => this.draw());
+    this.raf = requestAnimationFrame(() => {
+      this.clampView();
+      this.draw();
+    });
   }
 
   protected capitalXY(): XYCoord {
