@@ -504,6 +504,7 @@ export function objectActions(player: Empire, obj: IDNumber): Action[] {
         a.push({ label: 'Abort / join', cmd: 'FAbortCom', pre, title: 'Disband the fleet into the world or fleet here' });
       }
       if (safe(() => placeToRefuel(player, obj), true)) a.push({ label: 'Refuel', cmd: 'FFuelCom', pre });
+      a.push({ label: 'Route', cmd: 'RouteCom', pre, title: 'Set up a recurring cargo run between your worlds' });
       a.push({ label: 'Orders', cmd: 'OrderCom', pre, title: 'Write standing orders for the fleet' });
       if (safe(() => fleetNextStatement(obj) !== 0, false)) a.push({ label: 'Cancel orders', cmd: 'CancelOrdCom', pre });
       if (safe(() => hasTarget(player, obj), true)) {

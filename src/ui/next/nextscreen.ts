@@ -37,6 +37,8 @@ import { objectActions, objectsAt, worldList, fleetList, newsItems, newsLine, ne
 import { NextMap, empireColor } from './nextmap';
 import { classCard, className } from './classinfo';
 import { probesInFlight, probesLeft, coveredByProbe } from './probes';
+import { fleetRoute, routeSummary } from './route';
+import { routePoints } from './routeplan';
 import { segmented } from './kit';
 import { renderNewsView, renderEmpiresView, renderNamesView } from './views';
 
@@ -298,6 +300,13 @@ export class NextScreen extends GameScreen {
   override refresh(): void {
     super.refresh();
     this.map.overlay.probes = probesInFlight(this.player);
+    const routes: { points: XYCoord[]; loop: boolean }[] = [];
+    for (let i = 1; i <= MaxNoOfFleets; i++) {
+      if (!G.setOfActiveFleets.has(i) || !G.setOfFleetsOf[this.player].has(i)) continue;
+      const rt = fleetRoute(id(Flt, i));
+      if (rt) routes.push({ points: routePoints(rt), loop: rt.repeat });
+    }
+    this.map.overlay.routes = routes;
     this.map.requestDraw();
     this.statusEl.textContent = empireName(this.player);
     this.statusEl.style.setProperty('--emp', empireColor(this.player));
@@ -314,6 +323,15 @@ export class NextScreen extends GameScreen {
       }
     } catch (e) {
       console.warn(e);
+    }
+    // Routes that stop at a world the player no longer owns (nothing is loaded or unloaded there).
+    for (let i = 1; i <= MaxNoOfFleets; i++) {
+      if (!G.setOfActiveFleets.has(i) || !G.setOfFleetsOf[player].has(i)) continue;
+      const f = id(Flt, i);
+      const rt = fleetRoute(f);
+      if (!rt) continue;
+      const lost = rt.stops.find((st) => getStatus(st.at) !== player);
+      if (lost) out.push({ text: `${objectName(player, f, false)}'s route stops at ${objectName(player, lost.at, true)}, which is no longer yours.`, target: { xy: getCoord(f), id: f } });
     }
     // Fleets that have arrived and have nothing further to do.
     for (let i = 1; i <= MaxNoOfFleets; i++) {
@@ -421,6 +439,7 @@ export class NextScreen extends GameScreen {
     const player = this.player;
     const own = getStatus(obj) === player;
     const stats = h('div', { class: 'nx-stats' });
+    let routeLine: HTMLElement | null = null;
     if (obj.objTyp === Pln || obj.objTyp === Base) {
       if (own || scouted(player, obj)) {
         stats.append(
@@ -455,12 +474,15 @@ export class NextScreen extends GameScreen {
         this.stat('Status', moving ? `Arrives ${this.years(obj)}` : 'Arrived', moving ? '' : 'good'),
       );
       if (moving) stats.append(this.stat('Heading for', coordText(dest)));
+      const rt = fleetRoute(obj);
+      if (rt) routeLine = h('p', { class: 'nx-route-line' }, h('span', { 'aria-hidden': 'true' }, '⟳ '), `Route: ${routeSummary(this, rt)}`);
     }
     return h('div', { class: 'nx-card nx-summary' },
       h('div', { class: 'nx-card-head' },
         h('div', null, h('h3', null, this.title(obj)), h('p', { class: 'nx-sub' }, `${this.kindOf(obj)}${this.classOf(obj)} · sector ${coordText(getCoord(obj))}`)),
         known(player, obj) || own ? this.ownerChip(getStatus(obj)) : null),
       stats.childElementCount ? stats : null,
+      routeLine,
     );
   }
 
@@ -542,6 +564,7 @@ export class NextScreen extends GameScreen {
         sw('fleet', 'Fleet — yours at the left of a sector, others at the right'),
         sw('neb', 'Nebula — darker is denser; the densest cannot be entered'),
         sw('mine', 'Minefield'),
+        sw('route', 'Green line: a recurring fleet route, with a dot at each stop'),
         sw('probe', 'Area a launched probe will scan (the target sector and those around it); ◆ marks the target'),
       ));
   }
@@ -622,7 +645,7 @@ export class NextScreen extends GameScreen {
         const dest = getFleetDestination(o);
         const moving = !sameXY(dest, getCoord(o));
         box.appendChild(this.listRow(o, moving ? `To ${coordText(dest)} · arrives ${this.years(o)}` : `At ${coordText(getCoord(o))}`,
-          `${ships} ships`, moving ? '' : fleetNextStatement(o) === 0 ? 'Idle' : ''));
+          `${ships} ships${fleetRoute(o) ? ' · on a route' : ''}`, moving ? '' : fleetNextStatement(o) === 0 ? 'Idle' : ''));
       }
       this.sheetBody.appendChild(box);
     } else {

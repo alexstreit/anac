@@ -187,6 +187,28 @@ export class NextMap extends GalaxyMap {
       ctx.lineWidth = 1;
     }
 
+    // Recurring routes: the whole circuit, as a thin solid line with a dot at each stop
+    for (const rt of this.overlay.routes ?? []) {
+      if (rt.points.length < 2) continue;
+      ctx.strokeStyle = 'rgba(126,226,168,0.55)';
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      rt.points.forEach((pt, i) => {
+        const [x, y] = mid(pt);
+        if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+      });
+      if (rt.loop) ctx.closePath();
+      ctx.stroke();
+      ctx.fillStyle = 'rgba(126,226,168,0.9)';
+      for (const pt of rt.points) {
+        const [x, y] = mid(pt);
+        ctx.beginPath();
+        ctx.arc(x + cell * 0.32, y + cell * 0.32, Math.max(2, cell * 0.07), 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.lineWidth = 1;
+    }
+
     // Routes of the player's moving fleets and bases
     if (this.showCourses) {
       for (const cse of this.overlay.courses ?? []) {
@@ -354,8 +376,16 @@ export class NextMap extends GalaxyMap {
           named.set(p.x * 1000 + p.y, nm.name);
         }
       }
+      // Labels of neighbouring worlds would run into each other: a label that would overlap one
+      // already drawn is left out (select the world to see it).
+      const taken: [number, number, number][] = [];
       const put = (cx: number, cy: number, text: string, color: string): void => {
         const tw = ctx.measureText(text).width;
+        const row = Math.round(cy);
+        const l = cx - tw / 2 - 4;
+        const r = cx + tw / 2 + 4;
+        if (taken.some(([ty, tl, tr]) => Math.abs(ty - row) < 4 && l < tr && r > tl)) return;
+        taken.push([row, l, r]);
         ctx.fillStyle = 'rgba(7,11,22,0.78)';
         const top = cy + cell * 0.5 + 1; // just below the sector, clear of the cursor box and capital ring
         ctx.fillRect(cx - tw / 2 - 3, top - 1, tw + 6, Math.min(16, cell * 0.38) + 2);

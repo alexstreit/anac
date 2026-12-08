@@ -12,7 +12,7 @@ export type CommandName =
   | 'InfoCom' | 'DesignateCom' | 'ProdInfoCom' | 'SelfSufCom' | 'NAddCom' | 'NDelCom' | 'GrantIndepCom'
   | 'SelfDestCom' | 'TerraCom'
   | 'FLaunchCom' | 'FDestCom' | 'FTransCom' | 'FAbortCom' | 'FFuelCom' | 'SRMSweepCom' | 'OrderCom'
-  | 'CancelOrdCom' | 'ProbeCom'
+  | 'CancelOrdCom' | 'ProbeCom' | 'RouteCom'
   | 'ConStaCom' | 'CAddCom' | 'CAbortCom'
   | 'AttackCom' | 'AutoAttackCom' | 'LAMCom' | 'DefnsCom';
 

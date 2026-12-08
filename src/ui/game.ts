@@ -45,6 +45,7 @@ import {
   selfDestructCommand, defenseCommand,
 } from './commands/build';
 import { attackCommand, autoAttackCommand } from './commands/attack';
+import { routeCommand } from './next/route';
 
 /* ------------------------------------------------------------ command table */
 
@@ -105,6 +106,7 @@ const ParameterData: Partial<Record<CommandName, ParmData[]>> = {
   InfoCom: [P('IDParm', 'Close up on which world? ', ['NotKnown'])],
   SRMSweepCom: [P('IDParm', 'Sweep SRM field with which fleet? ', ['NotPartOfEmp', 'NotInUse', 'NotAFlt', 'NoStr1'])],
   OrderCom: [P('IDParm', 'Which fleet do you want to order? ', ['NotPartOfEmp', 'NotInUse', 'NotAFlt'])],
+  RouteCom: [P('IDParm', 'Set up a route for which fleet? ', ['NotPartOfEmp', 'NotInUse', 'NotAFlt'])],
   CancelOrdCom: [P('IDParm', 'Cancel orders for which fleet? ', ['NotPartOfEmp', 'NotInUse', 'NotAFlt', 'NoOrders'])],
 };
 
@@ -204,6 +206,7 @@ export const MENUS: MenuDef[] = [
       { label: 'Abort/join', key: 'A', cmd: 'FAbortCom' },
       { label: 'Refuel', key: 'R', cmd: 'FFuelCom' },
       { label: 'SRM sweep', key: 'S', cmd: 'SRMSweepCom' },
+      { label: 'route (recurring)', key: 'u', cmd: 'RouteCom' },
       { label: 'Orders', key: 'O', cmd: 'OrderCom' },
       { label: 'caNcel orders', key: 'N', cmd: 'CancelOrdCom' },
       { label: 'Probe', key: 'P', cmd: 'ProbeCom', shortcut: 'Alt+Z' },
@@ -1008,6 +1011,7 @@ export class GameScreen implements UIContext {
       case 'FFuelCom': return refuelFleetCommand(this, p.obj1);
       case 'SRMSweepCom': return mineSweeperCommand(this, p.obj1);
       case 'OrderCom': return fleetOrdersCommand(this, p.obj1);
+      case 'RouteCom': return routeCommand(this, p.obj1);
       case 'CancelOrdCom': return fleetCancelOrdersCommand(this, p.obj1);
       case 'ProbeCom': return launchProbeCommand(this, p.coord);
       /* Build */

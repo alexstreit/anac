@@ -278,3 +278,5 @@ body.nx-theme .dlg-window.danger .btn.primary { background: #ff7b7b; border-colo
 .nx-seg-compact .nx-seg-row span { min-height: 2.4rem; font-size: 0.9em; padding: 0 0.4rem; }
 .nx-probe-note { color: var(--yellow); margin: 0.5rem 0 0; font-size: 0.9em; }
 .nx-lg.probe { background: rgba(255, 209, 102, 0.18); border: 1.5px dotted #ffd166; }
+.nx-route-line { margin: 0.7rem 0 0; color: #7ee2a8; }
+.nx-lg.route { height: 0; border-top: 2px solid #7ee2a8; align-self: center; }

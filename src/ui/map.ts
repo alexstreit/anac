@@ -51,6 +51,8 @@ export interface MapOverlay {
   courses?: { from: XYCoord; to: XYCoord; own: boolean }[];
   /** Sectors to ring (e.g. valid targets). */
   marks?: XYCoord[];
+  /** Recurring fleet routes: the stops in order; `loop` closes the circuit. */
+  routes?: { points: XYCoord[]; loop: boolean }[];
   /** Probes on their way: the target sector and every sector the probe will scan. */
   probes?: { target: XYCoord; cover: XYCoord[] }[];
 }
