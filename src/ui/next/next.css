@@ -308,3 +308,9 @@ body.nx-theme .dlg-window.danger .btn.primary { background: #ff7b7b; border-colo
   .nx-tools button { width: max(2.5rem, 40px); height: max(2.5rem, 40px); }
   html, body { overscroll-behavior: none; }
 }
+
+/* Waiting on the network */
+.nx-loading { display: flex; align-items: center; justify-content: center; gap: 0.75rem; padding: 2.5rem 1rem; color: var(--dim); }
+.nx-spinner { width: 1.5rem; height: 1.5rem; border-radius: 50%; border: 3px solid rgba(255, 255, 255, 0.15); border-top-color: #5cd4ff; animation: nx-spin 0.8s linear infinite; }
+@keyframes nx-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .nx-spinner { animation-duration: 2.4s; } }

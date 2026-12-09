@@ -114,16 +114,21 @@ export class Session implements GameScreenHost {
         h('div', { class: 'title-menu' }, fileBtn, h('button', { class: 'btn', onclick: () => void this.showTitle() }, 'Back')),
       ),
     );
-    const loaded: { name: string; text: string; hd: ScenarioHeader }[] = [];
-    for (const name of SCENARIOS) {
+    const loading = h('div', { class: 'nx-loading', role: 'status' }, h('span', { class: 'nx-spinner', 'aria-hidden': 'true' }), 'Loading scenarios…');
+    groups.appendChild(loading);
+    // All at once; the list keeps the order of SCENARIOS.
+    const fetched = await Promise.all(SCENARIOS.map(async (name) => {
       try {
         const text = await this.fetchScenario(name);
         const hd = readScenarioHeader(text);
-        if (hd.valid) loaded.push({ name, text, hd });
+        return hd.valid ? { name, text, hd } : null;
       } catch (e) {
         console.warn(e);
+        return null;
       }
-    }
+    }));
+    const loaded = fetched.filter((x): x is { name: string; text: string; hd: ScenarioHeader } => x !== null);
+    loading.remove();
     if (!groups.isConnected) return;
     // Grouped by the difficulty the scenario declares, easiest first.
     for (let d = 0; d < DiffStr.length; d++) {
