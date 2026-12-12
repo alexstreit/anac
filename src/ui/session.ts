@@ -25,6 +25,7 @@ import { TechN, TechnologyName, ThingNames } from '../engine/datacnst';
 import { cap, card, section, segmented, stat, statGrid } from './next/kit';
 import { ordinal } from './game';
 import { h, clear, pre } from './dom';
+import { showReference } from './next/reference';
 import { choose, confirm, form, notice, openDialog, promptText, showLines, showPages } from './dialogs';
 import { GameScreen, GameScreenHost } from './game';
 import { NextScreen } from './next/nextscreen';
@@ -82,6 +83,7 @@ export class Session implements GameScreenHost {
       h('button', { class: 'btn', onclick: () => void this.importFile() }, 'Load from a file…'),
       h('button', { class: 'btn', onclick: () => void this.options() }, 'Options'),
       h('button', { class: 'btn', onclick: () => void this.help() }, 'How to play'),
+      h('button', { class: 'btn', onclick: () => void showReference() }, 'Reference'),
       h('button', { class: 'btn', onclick: () => void this.about() }, 'About'),
     );
     this.app.appendChild(

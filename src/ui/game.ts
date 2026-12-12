@@ -30,6 +30,7 @@ import { GalaxyMap, MapCallbacks } from './map';
 import type { UIContext, CommandName, CommandParams } from './ctx';
 export type { CommandName, CommandParams } from './ctx';
 import { Prefs, savePrefs } from './storage';
+import { showReference } from './next/reference';
 import { panels, PanelDef } from './panels';
 import {
   launchFleetCommand, abortFleetCommand, changeDestinationCommand, transferFleetCommand, refuelFleetCommand,
@@ -172,6 +173,7 @@ export const MENUS: MenuDef[] = [
       null,
       { label: 'Options', key: 'O', cmd: 'OptionsCom' },
       { label: 'Help', key: 'H', cmd: 'HelpCom', shortcut: 'F1' },
+      { label: 'Reference', key: 'R', cmd: 'RefCom' },
       { label: 'About ANACREON', key: 'A', cmd: 'AboutCom' },
       null,
       { label: 'Quit to main menu', key: 'Q', cmd: 'XXXCom' },
@@ -984,6 +986,7 @@ export class GameScreen implements UIContext {
       /* Game */
       case 'AboutCom': return this.host.about();
       case 'HelpCom': return this.host.help();
+      case 'RefCom': return showReference();
       case 'OptionsCom': return this.host.options();
       case 'SaveCom': return this.host.save();
       case 'HrdCopyCom': return statusHardcopy(this);

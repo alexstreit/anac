@@ -533,13 +533,13 @@ const TypeN: string[] = [
 ];
 
 /** Types that can never be chosen as a designation. */
-const NeverDesignated = new Set<WorldTypes>([OutTyp, BseSTyp, JmpSTyp, StrSTyp, TrnSTyp, RawSTyp, TerTyp]);
+export const NeverDesignated = new Set<WorldTypes>([OutTyp, BseSTyp, JmpSTyp, StrSTyp, TrnSTyp, RawSTyp, TerTyp]);
 
 /**
  * What a designation does, read off the engine's tables: TypeData (how the world's
  * industry is distributed), PrincipalIndustry and ThgAdj (what each industry turns out).
  */
-function typeDescription(typ: WorldTypes): string {
+export function typeDescription(typ: WorldTypes): string {
   const d = TypeData[typ];
   const out: string[] = [];
   if (typ === CapTyp) out.push('The seat of the empire; the present capital becomes a base planet.');

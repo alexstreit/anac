@@ -1,0 +1,18 @@
+/* Reference pages */
+.ref-chips { position: sticky; top: 0; z-index: 1; background: var(--panel, #101727); padding-top: 0.2rem; }
+.ref-page { display: flex; flex-direction: column; gap: 0.6rem; }
+.ref-page .nx-card { margin: 0; }
+.ref-head { display: flex; justify-content: space-between; align-items: baseline; gap: 0.75rem; flex-wrap: wrap; margin-bottom: 0.35rem; }
+.ref-head h3 { margin: 0; }
+.ref-about { margin: 0 0 0.5rem; color: var(--text); }
+.ref-line { margin: 0.35rem 0 0; line-height: 1.4; color: var(--text); }
+.ref-line strong { color: var(--white); font-weight: 600; }
+.ref-note { margin: 0; color: var(--dim); font-size: 0.9em; line-height: 1.45; }
+.ref-list { margin: 0.3rem 0 0; padding-left: 1.1rem; line-height: 1.45; color: var(--text); }
+.ref-scroll { overflow-x: auto; margin-top: 0.5rem; -webkit-overflow-scrolling: touch; }
+.ref-table { border-collapse: collapse; font-size: 0.82em; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.ref-table th, .ref-table td { padding: 0.3rem 0.45rem; border-bottom: 1px solid var(--line); text-align: right; }
+.ref-table th:first-child { text-align: left; position: sticky; left: 0; background: var(--card, #17213a); }
+.ref-table thead th { color: var(--dim); font-weight: 600; }
+.ref-table td.zero { color: var(--dim); }
+.ref-table td.hot { color: #ffd479; font-weight: 600; }

@@ -7,7 +7,7 @@ import type { Empire, IDNumber, XYCoord } from '../engine/types';
 
 /** Every command the player can issue (PLAYTURN.PAS AllCommands, plus this port's own). */
 export type CommandName =
-  | 'EndCom' | 'XXXCom' | 'AboutCom' | 'HrdCopyCom' | 'SaveCom' | 'OptionsCom' | 'HelpCom'
+  | 'EndCom' | 'XXXCom' | 'AboutCom' | 'HrdCopyCom' | 'SaveCom' | 'OptionsCom' | 'HelpCom' | 'RefCom'
   | 'MSendCom' | 'MReadCom' | 'STechCom' | 'WarpLinkFreqCom'
   | 'InfoCom' | 'DesignateCom' | 'ProdInfoCom' | 'SelfSufCom' | 'NAddCom' | 'NDelCom' | 'GrantIndepCom'
   | 'SelfDestCom' | 'TerraCom'
