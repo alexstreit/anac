@@ -16,6 +16,7 @@
 import './worlds.css';
 import type { UIContext } from '../ctx';
 import { forecastWorld } from '../../engine/update';
+import { unrestForecast } from '../next/unrest';
 import { h } from '../dom';
 import { openDialog, showLines } from '../dialogs';
 import { card, section, stat, statGrid, ownerChip, meter, details, cap } from '../next/kit';
@@ -27,7 +28,7 @@ import {
   id, loc, newResArray, newIndusArray,
   LAM, def, ion, fgt, trn, men, nnj, amb, sup, tri, cmm, frt, cmp, out,
   Pln, Base, Flt,
-  AmbCls, ParCls, TerCls, AmbTyp, NnjTyp, BseTyp, CapTyp,
+  AmbCls, ParCls, TerCls, HLfCls, AmbTyp, NnjTyp, BseTyp, CapTyp,
   BioInd, SYGInd, SYTInd, TriInd,
   AmbAddict, FReady, FInTrans,
 } from '../../engine/types';
@@ -740,6 +741,55 @@ function fleetCloseUp(player: Empire, fltID: IDNumber): HTMLElement {
 }
 
 /** DisplayBasicInfo + DisplayCargoInfo + DisplayMilitaryInfo + DisplayBackground. */
+/** "−7 to +1" / "+3". */
+function rangeText(lo: number, hi: number): string {
+  const one = (n: number): string => (n > 0 ? '+' : n < 0 ? '−' : '') + Math.abs(n);
+  return lo === hi ? one(lo) : `${one(lo)} to ${one(hi)}`;
+}
+
+/**
+ * The owner's view of unrest (not in the original, which shows only a band): the revolution
+ * index itself, the garrison against its optimum, and what UPDATE.PAS UpdateRevolution is
+ * expected to do to the index at the end of the year.
+ */
+function unrestBlock(
+  obj: IDNumber, b: BasicInfo, next: { cargo: number[]; pop: number; revIndex: number },
+): HTMLElement {
+  const el = block('Unrest');
+  const u = unrestForecast(obj, next);
+  const { military, optimum, shocks, lo, hi, empire, endLo, endHi } = u;
+  const troopLine = u.garrison === 'none' ? 'The garrison is at or below its optimum, so it neither calms nor provokes.'
+    : u.garrison === 'calms' ? `Troops above the optimum calm a world whose index is over 30: ${rangeText(u.tLo, u.tHi)}.`
+    : u.garrison === 'resented' ? 'Troops above the optimum on a calm world (index 30 or less) cause resentment: 1 chance in 5 of +5 to +15.'
+    : 'Extra troops cause no resentment on a capital or base planet.';
+
+  el.appendChild(statGrid(
+    stat('Revolution index', `${b.rev} of 100`, b.rev > 75 ? 'bad' : b.rev > 30 ? 'warn' : '', 'A revolt becomes possible above 75'),
+    stat('Expected next year', endLo === endHi ? String(endLo) : `${endLo} to ${endHi}`, endHi > 75 ? 'bad' : endHi > 30 ? 'warn' : 'good'),
+    stat('Garrison at year end', num(military), '', 'Legions after this year\u2019s recruits, with each ninja legion counted as five'),
+    stat('Garrison optimum', `about ${num(optimum)}`, '', 'For this designation and population; the game varies it by up to 10% each year'),
+  ));
+
+  const lines = h('ul', { class: 'cu-unrest' });
+  if (shocks !== 0) lines.appendChild(h('li', null, `Shortages, starvation or exhausted trillum this year: ${rangeText(shocks, shocks)}.`));
+  lines.appendChild(h('li', null, b.typ === CapTyp
+    ? 'A capital calms by 20 to 30 every year.'
+    : `Yearly drift: ${rangeText(lo, hi)}` + (empire !== 0 ? ` (the empire-wide unrest figure is ${rangeText(empire, empire)}, applied with up to 50% variation).` : ' (the empire as a whole is calm).')));
+  lines.appendChild(h('li', null, troopLine));
+  if (b.typ !== CapTyp && endHi > 75) {
+    const rebels = Math.max(1, Math.round(Math.sqrt(next.pop) * 65));
+    const hold = Math.max(0, Math.min(100, Math.round((military / Math.sqrt(rebels)) * 1.414213)));
+    lines.appendChild(h('li', { class: 'bad' },
+      `Above 75 the world may revolt, with a chance equal to its index. About ${num(rebels)} rebels would rise; this garrison has roughly a ${hold}% chance of putting them down.`));
+  }
+  if (obj.objTyp === Pln && b.cls === HLfCls) {
+    lines.appendChild(h('li', null, 'Hostile life: in any year the natives may attack and add +5 to +15 (a strong, efficient garrison makes that less likely).'));
+  }
+  lines.appendChild(h('li', null, 'Not counted: the dice of addiction riots and trillum warnings, and anything fleets move in or out.'));
+  el.appendChild(lines);
+  return el;
+}
+
 function worldCloseUp(player: Empire, obj: IDNumber): HTMLElement {
   const b = getBasicInfo(player, obj);
   const ships = getShipsKnown(player, obj);
@@ -769,7 +819,7 @@ function worldCloseUp(player: Empire, obj: IDNumber): HTMLElement {
       stat('Technology', cap(TechN[b.tech])),
       stat('Population', popStr(b.pop)),
       stat('Efficiency', String(b.eff) + '%', b.eff < 50 ? 'warn' : ''),
-      stat('Mood', mood, tone, code),
+      stat('Mood', own ? `${mood} (${b.rev})` : mood, tone, code),
       stat('Ambrosia addiction', b.ambAdd ? 'Addicted' : 'None', b.ambAdd ? 'warn' : '', 'Special condition'),
       // Additions of this port, for the owner only (both are on the owner's production report).
       own && obj.objTyp === Pln && b.cls === TerCls ? stat('Terraforming to', ClassName[getTerraformTarget(obj)]) : null,
@@ -780,6 +830,8 @@ function worldCloseUp(player: Empire, obj: IDNumber): HTMLElement {
     overview.appendChild(note('Unknown: class, technology, population, efficiency, mood and ambrosia addiction. This world has not been scouted.'));
   }
   root.appendChild(overview);
+
+  if (own && next) root.appendChild(unrestBlock(obj, b, next));
 
   // DisplayMilitaryInfo.DisplayLevel: exact for the owner, an estimate band if scouted, else unknown.
   const forces = block('Forces');

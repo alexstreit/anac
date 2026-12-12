@@ -325,3 +325,7 @@ body.nx-theme .dlg-window.danger .btn.primary { background: #ff7b7b; border-colo
 .nx-rename:hover, .nx-rename:focus-visible { color: var(--white); border-color: #5cd4ff; }
 /* The full report under the selection card: its own title card would repeat the one above. */
 .nx-inline-report > .nx-card:first-child { display: none; }
+
+/* Unrest explanation */
+.cu-unrest { margin: 0.6rem 0 0; padding-left: 1.1rem; color: var(--dim); font-size: 0.9em; line-height: 1.45; }
+.cu-unrest li.bad { color: #ff9a9a; }

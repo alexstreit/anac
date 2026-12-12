@@ -119,3 +119,56 @@ describe('forecast', () => {
     expect(compared).toBeGreaterThan(0);
   }, 120_000);
 });
+
+describe('unrest forecast', () => {
+  it('brackets the revolution index the yearly update produces', async () => {
+    const { forecastWorld } = await import('../src/engine/update');
+    const { unrestForecast } = await import('../src/ui/next/unrest');
+    const { id, Pln } = await import('../src/engine/types');
+    let checked = 0;
+    let ordinary = 0;
+    const misses: string[] = [];
+    for (const file of ['IMPERIUM.SCN', 'EASTWEST.SCN', 'AFTERMAT.SCN', 'GAUNTLET.SCN']) {
+    if (!start(file, 12345)) continue;
+    for (let yr = 0; yr < 30; yr++) {
+      const year = G.year;
+      // Everything moves during the turns of the year; forecast at the last moment before the update.
+      const snap = new Map<number, { emp: number; lo: number; hi: number; rev: number; g: string }>();
+      const take = (): void => {
+        snap.clear();
+        for (let i = 1; i <= G.noOfPlanets; i++) {
+          const p = G.universe.planet[i];
+          if (p.emp === Indep) continue;
+          const next = forecastWorld(id(Pln, i));
+          if (!next) continue;
+          const u = unrestForecast(id(Pln, i), next);
+          snap.set(i, { emp: p.emp, lo: u.endLo, hi: u.endHi, rev: p.revIndex, g: u.garrison });
+        }
+      };
+      // 'World #1' is announced at the very start of the yearly update.
+      const { hooks } = await import('../src/engine/state');
+      const was = hooks.status;
+      hooks.status = (msg: string) => { if (msg === 'World #1') take(); };
+      for (let turn = 0; turn < 50 && G.year === year; turn++) {
+        if (noMorePlayers()) break;
+        if (empireActive(G.player) && empirePlayer(G.player)) setUpTurn(G.player);
+        updateTurn();
+      }
+      hooks.status = was;
+      if (G.year === year) break;
+      for (const [i, f] of snap) {
+        const p = G.universe.planet[i];
+        if (p.emp !== f.emp) continue; // revolted or conquered
+        checked++;
+        if (f.g !== 'x' && G.universe.planet[i].typ !== 4) ordinary++;
+        if (p.revIndex < f.lo || p.revIndex > f.hi) misses.push(`planet ${i}: ${f.rev} -> ${p.revIndex}, forecast ${f.lo}..${f.hi} (${f.g})`);
+      }
+    }
+    }
+    expect(ordinary).toBeGreaterThan(100);
+    expect(checked).toBeGreaterThan(50);
+    // Left out of the forecast: hostile-life attacks, the riots of addicted worlds and the dice in
+    // the trillum warnings. They are rare.
+    expect(misses.length / checked, misses.slice(0, 12).join('\n')).toBeLessThan(0.01);
+  }, 120_000);
+});

@@ -1161,7 +1161,9 @@ function updateWorld(world: IDNumber): void {
  * is left exactly as it was. Left out: revolts, terraforming, technology changes, hostile life and
  * the cargo a base complex exchanges with neighbouring raw-material worlds.
  */
-export function forecastWorld(world: IDNumber): { ships: number[]; cargo: number[]; defns: number[] } | null {
+export function forecastWorld(
+  world: IDNumber,
+): { ships: number[]; cargo: number[]; defns: number[]; pop: number; revIndex: number } | null {
   const u = G.universe;
   const list: WorldRecord[] | null = world.objTyp === Pln ? u.planet : world.objTyp === Base ? u.starbase : null;
   if (!list || forecasting) return null;
@@ -1175,7 +1177,9 @@ export function forecastWorld(world: IDNumber): { ships: number[]; cargo: number
     list[world.index] = structuredClone(original);
     updateWorld(world);
     const r = list[world.index];
-    return { ships: r.ships.slice(), cargo: r.cargo.slice(), defns: r.defns.slice() };
+    // (revIndex: after the rises that shortages, starvation and the like cause; the yearly drift
+    // and the garrison's effect belong to UpdateRevolution, which is not run.)
+    return { ships: r.ships.slice(), cargo: r.cargo.slice(), defns: r.defns.slice(), pop: r.pop, revIndex: r.revIndex };
   } catch {
     return null;
   } finally {
