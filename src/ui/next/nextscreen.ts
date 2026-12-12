@@ -565,14 +565,15 @@ export class NextScreen extends GameScreen {
     }
     // Commands come first, right under the name, so they are on screen without scrolling.
     body.appendChild(this.summary(sel.id, this.actionButtons(sel.id)));
-    if (sel.id.objTyp === Pln && (getStatus(sel.id) === this.player || scouted(this.player, sel.id))) {
-      body.appendChild(classCard(getClass(sel.id)));
-    }
     if (sel.id.objTyp === Pln || sel.id.objTyp === Base || sel.id.objTyp === Flt) {
       // The whole report, open: it is referred to all the time and scrolling to it is easy.
       const report = closeUpElement(this, sel.id);
       report.classList.add('nx-inline-report');
       body.appendChild(report);
+    }
+    // What the world's class means comes last: it never changes.
+    if (sel.id.objTyp === Pln && (getStatus(sel.id) === this.player || scouted(this.player, sel.id))) {
+      body.appendChild(classCard(getClass(sel.id)));
     }
   }
 

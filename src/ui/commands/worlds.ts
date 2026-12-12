@@ -831,8 +831,6 @@ function worldCloseUp(player: Empire, obj: IDNumber): HTMLElement {
   }
   root.appendChild(overview);
 
-  if (own && next) root.appendChild(unrestBlock(obj, b, next));
-
   // DisplayMilitaryInfo.DisplayLevel: exact for the owner, an estimate band if scouted, else unknown.
   const forces = block('Forces');
   if (own || isScouted) {
@@ -855,7 +853,6 @@ function worldCloseUp(player: Empire, obj: IDNumber): HTMLElement {
   } else {
     forces.appendChild(note('Unknown — ships, troops and defenses cannot be told until the world is scouted.'));
   }
-  root.appendChild(forces);
 
   // DisplayCargoInfo: only the owner sees the cargo.
   const stock = block('Stockpile');
@@ -869,7 +866,10 @@ function worldCloseUp(player: Empire, obj: IDNumber): HTMLElement {
   } else {
     stock.appendChild(note('Unknown — only a world’s owner knows what is in its stores.'));
   }
+  // Order: overview, stockpile, unrest, forces (the stores are looked at most often).
   root.appendChild(stock);
+  if (own && next) root.appendChild(unrestBlock(obj, b, next));
+  root.appendChild(forces);
 
   if (isScouted) {
     const bg = displayBackground(player, obj, false);
