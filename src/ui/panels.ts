@@ -499,6 +499,7 @@ export function objectActions(player: Empire, obj: IDNumber): Action[] {
   if (obj.objTyp === Flt) {
     if (own && G.setOfActiveFleets.has(obj.index)) {
       a.push({ label: 'Change destination', cmd: 'FDestCom', pre });
+      a.push({ label: 'Split off a fleet', cmd: 'FLaunchCom', pre: { obj2: obj }, title: 'Deploy a new fleet with some of this fleet\u2019s ships and cargo' });
       if (safe(() => placeToTransfer(player, obj), true)) {
         a.push({ label: 'Transfer', cmd: 'FTransCom', pre, title: 'Transfer ships and cargo' });
         a.push({ label: 'Abort / join', cmd: 'FAbortCom', pre, title: 'Disband the fleet into the world or fleet here' });
@@ -513,7 +514,6 @@ export function objectActions(player: Empire, obj: IDNumber): Action[] {
       }
       if (safe(() => getShips(obj)[ssp] >= 100, false)) a.push({ label: 'Sweep SRMs', cmd: 'SRMSweepCom', pre });
     }
-    a.push({ label: 'Name', cmd: 'NAddCom', pre });
     return a;
   }
 
@@ -539,12 +539,10 @@ export function objectActions(player: Empire, obj: IDNumber): Action[] {
     } else {
       a.push({ label: 'Probe', cmd: 'ProbeCom', pre: { coord: getCoord(obj) }, title: 'Send a probe to this sector' });
     }
-    a.push({ label: 'Name', cmd: 'NAddCom', pre });
     return a;
   }
 
   if (obj.objTyp === Con && own) a.push({ label: 'Abort construction', cmd: 'CAbortCom', pre });
-  if (obj.objTyp === Con || obj.objTyp === Gate) a.push({ label: 'Name', cmd: 'NAddCom', pre });
   return a;
 }
 

@@ -1086,7 +1086,8 @@ export function getDefinedName(emp: Empire, namePtr: NameRecord): { defName: str
  * the size of NameRecord.Name). `emp` is unused.
  */
 export function defineName(emp: Empire, namePtr: NameRecord, defName: string, defCoord: Location): void {
-  namePtr.name = defName.slice(0, 8); // NameRecord.Name is String8
+  // PORT: the original cut names to 8 characters (NameRecord.Name is String8); this port keeps 16.
+  namePtr.name = defName.slice(0, 16);
   namePtr.coord = defCoord;
 }
 
@@ -1108,7 +1109,7 @@ export function addName(player: Empire, locn: Location, nameVar: string): { loc:
   let newSlot = location2Index(player, locn);
   if (newSlot === null) newSlot = getNewName(player);
 
-  if (newSlot !== null) defineName(player, newSlot, nameVar.slice(0, 8), locn);
+  if (newSlot !== null) defineName(player, newSlot, nameVar.slice(0, 16), locn);
   else error = true; // no empty slot found
 
   return { loc: locn, error };

@@ -314,3 +314,14 @@ body.nx-theme .dlg-window.danger .btn.primary { background: #ff7b7b; border-colo
 .nx-spinner { width: 1.5rem; height: 1.5rem; border-radius: 50%; border: 3px solid rgba(255, 255, 255, 0.15); border-top-color: #5cd4ff; animation: nx-spin 0.8s linear infinite; }
 @keyframes nx-spin { to { transform: rotate(360deg); } }
 @media (prefers-reduced-motion: reduce) { .nx-spinner { animation-duration: 2.4s; } }
+
+/* Yearly change under a stock figure */
+.cu-delta { font-style: normal; font-size: 0.8em; color: #7ee2a8; font-variant-numeric: tabular-nums; }
+.cu-delta.down { color: var(--yellow); }
+.cu-delta.short { color: #ff8f8f; font-weight: 600; }
+/* Name button beside a title */
+.nx-title-row { display: flex; align-items: center; gap: 0.5rem; flex-wrap: wrap; }
+.nx-rename { font: inherit; font-size: 0.7em; font-weight: 500; color: var(--dim); background: none; border: 1px solid var(--line); border-radius: 999px; padding: 0.15rem 0.6rem; min-height: 2rem; cursor: pointer; }
+.nx-rename:hover, .nx-rename:focus-visible { color: var(--white); border-color: #5cd4ff; }
+/* The full report under the selection card: its own title card would repeat the one above. */
+.nx-inline-report > .nx-card:first-child { display: none; }

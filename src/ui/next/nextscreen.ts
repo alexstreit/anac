@@ -498,7 +498,13 @@ export class NextScreen extends GameScreen {
     }
     return h('div', { class: 'nx-card nx-summary' },
       h('div', { class: 'nx-card-head' },
-        h('div', null, h('h3', null, this.title(obj)), h('p', { class: 'nx-sub' }, `${this.kindOf(obj)}${this.classOf(obj)} · sector ${coordText(getCoord(obj))}`)),
+        h('div', null,
+          h('h3', { class: 'nx-title-row' }, this.title(obj),
+            h('button', {
+              type: 'button', class: 'nx-rename', title: 'Give this a name of your own', 'aria-label': 'Rename',
+              onclick: () => void this.runCommand('NAddCom', { obj1: obj }),
+            }, '✎ Name')),
+          h('p', { class: 'nx-sub' }, `${this.kindOf(obj)}${this.classOf(obj)} · sector ${coordText(getCoord(obj))}`)),
         known(player, obj) || own ? this.ownerChip(getStatus(obj)) : null),
       actions,
       stats.childElementCount ? stats : null,
@@ -563,11 +569,10 @@ export class NextScreen extends GameScreen {
       body.appendChild(classCard(getClass(sel.id)));
     }
     if (sel.id.objTyp === Pln || sel.id.objTyp === Base || sel.id.objTyp === Flt) {
-      const det = h('details', { class: 'nx-details' }, h('summary', null, 'Full report'));
-      det.addEventListener('toggle', () => {
-        if (det.open && det.childElementCount === 1) det.appendChild(closeUpElement(this, sel.id));
-      });
-      body.appendChild(det);
+      // The whole report, open: it is referred to all the time and scrolling to it is easy.
+      const report = closeUpElement(this, sel.id);
+      report.classList.add('nx-inline-report');
+      body.appendChild(report);
     }
   }
 

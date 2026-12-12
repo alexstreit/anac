@@ -162,6 +162,8 @@ export async function launchFleetCommand(ui: UIContext, fleetName: string, launc
     ui.error('');
     if (!sameID(fltID, EmptyQuadrant)) {
       addName(player, loc(Limbo, fltID), fleetName);
+      // PORT: every ship was taken from the fleet it was split from, so nothing is left of that one.
+      if (launchID.objTyp === Flt && noShips(getShips(launchID))) destroyFleet(launchID);
       const travel = travelText(fltID);
       ui.message(fleetName + ' deployed, ' + myLord(player) + (travel ? ': ' + travel + '.' : '.'));
       ui.refresh();

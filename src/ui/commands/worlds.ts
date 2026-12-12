@@ -166,6 +166,19 @@ function estimate(resI: ResourceTypes, n: number): HTMLElement {
   return stat(ResLabel[resI], words, n === 0 ? 'cu-zero' : 'cu-est', resTitle(resI) + ' — estimate ' + code);
 }
 
+/** An exact amount with its expected change over the coming year (made minus used). */
+function amountWithChange(resI: ResourceTypes, n: number, change: number): HTMLElement {
+  const cell = amount(resI, n);
+  if (change !== 0) {
+    const short = change < 0 && -change > n;
+    cell.appendChild(h('em', {
+      class: 'cu-delta ' + (change > 0 ? 'up' : short ? 'short' : 'down'),
+      title: short ? 'More is used in a year than is in store' : 'Expected change over the coming year: made minus used',
+    }, (change > 0 ? '+' : '−') + num(Math.abs(change)) + ' / yr'));
+  }
+  return cell;
+}
+
 function note(text: string): HTMLElement {
   return h('p', { class: 'cu-note' }, text);
 }
@@ -734,6 +747,11 @@ function worldCloseUp(player: Empire, obj: IDNumber): HTMLElement {
   const own = emp === player;
 
   const root = h('div', { class: 'cu cu-world' });
+  // What the world makes and uses in a year (the owner's production report), for the yearly change.
+  let flow: ProductionInfo | null = null;
+  if (own) {
+    try { flow = getProductionInfo(player, obj); } catch { flow = null; }
+  }
 
   // DisplayBasicInfo: the designation is always shown, the owner only if known.
   root.appendChild(card(
@@ -770,7 +788,9 @@ function worldCloseUp(player: Empire, obj: IDNumber): HTMLElement {
     const shipGrid = statGrid();
     for (let resI: ResourceTypes = fgt; resI <= trn; resI++) shipGrid.appendChild(cell(resI, ships[resI]));
     const troopGrid = statGrid();
-    for (let resI: ResourceTypes = men; resI <= nnj; resI++) troopGrid.appendChild(cell(resI, cargo[resI]));
+    for (let resI: ResourceTypes = men; resI <= nnj; resI++) {
+      troopGrid.appendChild(flow ? amountWithChange(resI, cargo[resI], flow.cProd[resI] - flow.cCons[resI]) : cell(resI, cargo[resI]));
+    }
     const defGrid = statGrid();
     for (let resI: ResourceTypes = LAM; resI <= ion; resI++) defGrid.appendChild(cell(resI, defns[resI]));
     forces.append(sub('Ships'), shipGrid, sub('Troops'), troopGrid, sub('Defenses'), defGrid);
@@ -784,8 +804,11 @@ function worldCloseUp(player: Empire, obj: IDNumber): HTMLElement {
   const stock = block('Stockpile');
   if (own) {
     const grid = statGrid();
-    for (let carI: ResourceTypes = amb; carI <= tri; carI++) grid.appendChild(amount(carI, cargo[carI]));
+    for (let carI: ResourceTypes = amb; carI <= tri; carI++) {
+      grid.appendChild(flow ? amountWithChange(carI, cargo[carI], flow.cProd[carI] - flow.cCons[carI]) : amount(carI, cargo[carI]));
+    }
     stock.appendChild(grid);
+    if (flow) stock.appendChild(note('The change shown is what the world makes less what it uses in a year, at its present industry. Production has the detail.'));
   } else {
     stock.appendChild(note('Unknown — only a world’s owner knows what is in its stores.'));
   }

@@ -130,7 +130,7 @@ const ErrorText: Record<Errors, string> = {
   IllName: 'I can not use "*" as a name, @.',
   DuplicateName: '"*" is already defined, @.',
   DupFltName: '"*" is already defined, @.',
-  NameTooLong: 'That name is too long, please restrict yourself to 8 characters, @.',
+  NameTooLong: 'That name is too long, please restrict yourself to 16 characters, @.',
   IsACap: "Not your capital, @.  If you wish for a coup d'grace, try abdicating.",
   CapDes: '@ is surely joking!  * is your capital!',
   TerDes: '@, * cannot be designated, for it is being terraformed.',
@@ -829,7 +829,7 @@ export class GameScreen implements UIContext {
   /** PLAYTURN.PAS InterpretNewName + CheckForNewNameErrors. */
   protected checkNewName(name: string, cond: Errors[]): Errors | null {
     const player = this.player;
-    if (name.length > 8) return 'NameTooLong';
+    if (name.length > 16) return 'NameTooLong'; // PORT: 8 in the original
     if (name === '' || name.includes(',')) return 'IllName';
     if (cond.includes('DuplicateName') && name2Index(player, name) !== null) return 'DuplicateName';
     if (cond.includes('DupFltName')) {
