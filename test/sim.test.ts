@@ -76,3 +76,46 @@ describe('scenarios', () => {
     }, 120_000);
   }
 });
+
+describe('forecast', () => {
+  it('leaves the game untouched and predicts what the yearly update builds', async () => {
+    const { forecastWorld } = await import('../src/engine/update');
+    const { id } = await import('../src/engine/types');
+    const { Pln, Base } = await import('../src/engine/types');
+    expect(start('INTRO.SCN', 12345)).toBe(true);
+    // A few years in, so that industry and stocks are in motion.
+    const firstYear = G.year;
+    for (let turn = 0; turn < 100 && G.year < firstYear + 5; turn++) {
+      if (empireActive(G.player) && empirePlayer(G.player)) setUpTurn(G.player);
+      updateTurn();
+    }
+    const before = serializeGame();
+    const forecasts = new Map<number, { ships: number[]; cargo: number[]; defns: number[] }>();
+    for (let i = 1; i <= G.noOfPlanets; i++) {
+      const f = forecastWorld(id(Pln, i));
+      expect(f).not.toBeNull();
+      forecasts.set(i, f!);
+    }
+    for (const i of G.setOfActiveStarbases) expect(forecastWorld(id(Base, i))).not.toBeNull();
+    expect(serializeGame()).toBe(before);
+
+    // Ships are built before anything random happens to a world, so with no fleets calling the
+    // forecast for a peaceful world is exact. (Check the worlds of the idle human player.)
+    const year = G.year;
+    const mine: number[] = [];
+    for (let i = 1; i <= G.noOfPlanets; i++) if (G.universe.planet[i].emp === Empire1) mine.push(i);
+    expect(mine.length).toBeGreaterThan(0);
+    for (let turn = 0; turn < 50 && G.year === year; turn++) {
+      if (empireActive(G.player) && empirePlayer(G.player)) setUpTurn(G.player);
+      updateTurn();
+    }
+    let compared = 0;
+    for (const i of mine) {
+      const p = G.universe.planet[i];
+      if (p.emp !== Empire1) continue;
+      expect(p.ships, `planet ${i} ships`).toEqual(forecasts.get(i)!.ships);
+      compared++;
+    }
+    expect(compared).toBeGreaterThan(0);
+  }, 120_000);
+});

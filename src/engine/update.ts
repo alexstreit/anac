@@ -68,6 +68,12 @@ import { deleteReadMessages } from './mess';
 /** Pascal unit-level VAR NewTotalRevIndex: ARRAY [Empire] OF Integer (transient; see header). */
 let NewTotalRevIndex: number[] = new Array<number>(Indep + 1).fill(0);
 
+/**
+ * PORT (not in the original): true while forecastWorld runs UpdateWorld on a scratch copy of one
+ * world. The steps that reach beyond the world's own record are left out then.
+ */
+let forecasting = false;
+
 /** The record a `WITH Universe^.Planet[..]` / `Starbase[..]` block works on. */
 type WorldRecord = PlanetRecord | StarbaseRecord;
 
@@ -1083,7 +1089,7 @@ function updateWorld(world: IDNumber): void {
     }
 
     // Update terraforming status
-    updateTerraforming(world);
+    if (!forecasting) updateTerraforming(world);
 
     // Calculate Industrial Production
     const ip = ((TechAdj2[p.tech] / 100) * ((p.eff + 250) / 100)) / K6;
@@ -1096,14 +1102,16 @@ function updateWorld(world: IDNumber): void {
     putTotalCargo(world, tempCargo);
 
     if (p.cls !== TerCls) updateEfficiency(p.emp, p);
-    updateTechLevel(world, p.emp, p);
+    if (!forecasting) updateTechLevel(world, p.emp, p);
     updatePopulation(p.cls, p.tech, p);
     useUpFood(world, p);
     useUpAmbrosia(world, p.emp, p);
     p.cargo[men] = updateMilitary(world, p.typ, p.pop, p.cargo[men]);
     updateDefenses(world, p.pop, p.tech, p.typ, p.eff, technology, p, otherReports);
-    updateRevolution(world);
-    if (p.cls === HLfCls) hostileLife(world);
+    if (!forecasting) {
+      updateRevolution(world);
+      if (p.cls === HLfCls) hostileLife(world);
+    }
   } else if (world.objTyp === Base) {
     // WITH Universe^.Starbase[World.Index]
     const b = G.universe.starbase[world.index];
@@ -1122,27 +1130,59 @@ function updateWorld(world: IDNumber): void {
       const ip = ((TechAdj2[b.tech] / 100) * ((b.eff + 250) / 100)) / K6;
 
       const tempCargo = getTotalCargo(world);
-      supplyLink(world, tempCargo);
+      if (!forecasting) supplyLink(world, tempCargo);
       produceRawMaterial(world, b.indus, technology, ip, tempCargo);
       const indDist = getIndustrialDistribution(world);
       updateIndustry(world, ArtCls, b.tech, b.eff, b.pop, b.special.has(AmbAddict), indDist, b, tempCargo, otherReports);
       production(world, b.typ, b.indus, technology, ip, b, tempCargo, otherReports);
-      surplusLink(world, tempCargo);
+      if (!forecasting) surplusLink(world, tempCargo);
       putTotalCargo(world, tempCargo);
     }
 
     updateEfficiency(b.emp, b);
-    updateTechLevel(world, b.emp, b);
+    if (!forecasting) updateTechLevel(world, b.emp, b);
 
     if (b.sTyp === cmp) {
       updatePopulation(ArtCls, b.tech, b);
       useUpFood(world, b);
       useUpAmbrosia(world, b.emp, b);
       b.cargo[men] = updateMilitary(world, b.typ, b.pop, b.cargo[men]);
-      updateRevolution(world);
+      if (!forecasting) updateRevolution(world);
     }
 
     updateDefenses(world, b.pop, b.tech, b.typ, b.eff, technology, b, otherReports);
+  }
+}
+
+/**
+ * PORT (not in the original): what a planet or starbase will hold after the coming yearly update
+ * if nothing is moved in or out before then. The real UpdateWorld is run on a copy of the world's
+ * record, and the record, the news lists and the random seed are put back afterwards, so the game
+ * is left exactly as it was. Left out: revolts, terraforming, technology changes, hostile life and
+ * the cargo a base complex exchanges with neighbouring raw-material worlds.
+ */
+export function forecastWorld(world: IDNumber): { ships: number[]; cargo: number[]; defns: number[] } | null {
+  const u = G.universe;
+  const list: WorldRecord[] | null = world.objTyp === Pln ? u.planet : world.objTyp === Base ? u.starbase : null;
+  if (!list || forecasting) return null;
+  const original = list[world.index];
+  if (!original) return null;
+
+  const seed = G.randSeed;
+  const newsLengths = G.news.map((n) => (n ? n.length : 0));
+  forecasting = true;
+  try {
+    list[world.index] = structuredClone(original);
+    updateWorld(world);
+    const r = list[world.index];
+    return { ships: r.ships.slice(), cargo: r.cargo.slice(), defns: r.defns.slice() };
+  } catch {
+    return null;
+  } finally {
+    list[world.index] = original;
+    G.news.forEach((n, i) => { if (n && n.length > newsLengths[i]) n.length = newsLengths[i]; });
+    G.randSeed = seed;
+    forecasting = false;
   }
 }
 
