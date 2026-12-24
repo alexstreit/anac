@@ -41,6 +41,7 @@ import { fleetRoute, routeSummary } from './route';
 import { routePoints } from './routeplan';
 import { segmented } from './kit';
 import { renderNewsView, renderEmpiresView, renderNamesView } from './views';
+import { renderStock, renderRuns } from './logisticsview';
 
 type View = 'info' | 'worlds' | 'fleets' | 'news' | 'empire' | 'more';
 type SheetState = 'peek' | 'half' | 'full';
@@ -87,6 +88,8 @@ function designationLegend(): string {
 
 /** Worlds view grouping: 0 owner, 1 technology level, 2 designation. A display preference, not game state. */
 let worldGrouping = 0;
+/** Worlds view page: 0 the list, 1 stock (logistics matrix), 2 supply runs. */
+let worldsPage = 0;
 
 export class NextScreen extends GameScreen {
   // `declare`: these are assigned in build(), which the base constructor calls;
@@ -611,6 +614,18 @@ export class NextScreen extends GameScreen {
     const own = list.filter((o) => getStatus(o) === player);
     const other = list.filter((o) => getStatus(o) !== player);
     this.sheetTitle.textContent = `Worlds · ${own.length} yours`;
+    this.sheetBody.appendChild(h('div', { class: 'nx-pages', role: 'group', 'aria-label': 'Page' },
+      ['List', 'Stock', 'Runs'].map((label, i) => h('button', {
+        type: 'button', class: worldsPage === i ? 'on' : '', 'aria-pressed': String(worldsPage === i),
+        onclick: () => { worldsPage = i; this.renderTabs(); },
+      }, label))));
+    if (worldsPage > 0) {
+      const host = h('div');
+      this.sheetBody.appendChild(host);
+      if (worldsPage === 1) renderStock(this, host);
+      else renderRuns(this, host);
+      return;
+    }
     const seg = segmented({
       label: 'Group by', options: ['Owner', 'Technology', 'Designation'], value: worldGrouping,
       onChange: (i) => { worldGrouping = i; this.renderTabs(); },

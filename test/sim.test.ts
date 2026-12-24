@@ -99,6 +99,26 @@ describe('forecast', () => {
     for (const i of G.setOfActiveStarbases) expect(forecastWorld(id(Base, i))).not.toBeNull();
     expect(serializeGame()).toBe(before);
 
+    // The what-if forecasts and the logistics figures built on them change nothing either, and
+    // their books balance: stock + made - used = stock after the year (below the storage limit).
+    const { worldRow, GOODS } = await import('../src/ui/next/logistics');
+    const { MaxResources } = await import('../src/engine/types');
+    for (let i = 1; i <= G.noOfPlanets; i++) {
+      const w = id(Pln, i);
+      const f = forecastWorld(w)!;
+      const plenty = forecastWorld(w, { plenty: true });
+      expect(plenty).not.toBeNull();
+      expect(forecastWorld(w, { settled: true })).not.toBeNull();
+      const row = worldRow(w);
+      row.cells.forEach((c, gi) => {
+        const res = GOODS[gi];
+        expect(c.wanted, `planet ${i} wanted`).toBeGreaterThanOrEqual(c.used);
+        expect(c.short).toBeGreaterThanOrEqual(0);
+        if (f.cargo[res] < MaxResources) expect(c.stock + c.made - c.used, `planet ${i} good ${res}`).toBe(f.cargo[res]);
+      });
+    }
+    expect(serializeGame()).toBe(before);
+
     // Ships are built before anything random happens to a world, so with no fleets calling the
     // forecast for a peaceful world is exact. (Check the worlds of the idle human player.)
     const year = G.year;

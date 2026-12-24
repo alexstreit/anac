@@ -73,6 +73,8 @@ let NewTotalRevIndex: number[] = new Array<number>(Indep + 1).fill(0);
  * world. The steps that reach beyond the world's own record are left out then.
  */
 let forecasting = false;
+/** PORT: while forecasting, what the world produced of each cargo and what was lost over the storage limit. */
+let tally: { made: number[]; lost: number[] } | null = null;
 
 /** The record a `WITH Universe^.Planet[..]` / `Starbase[..]` block works on. */
 type WorldRecord = PlanetRecord | StarbaseRecord;
@@ -358,7 +360,10 @@ function getTotalCargo(worldID: IDNumber): TotalCargoArray {
 /** Pascal: PROCEDURE PutTotalCargo(WorldID; VAR Cargo: TotalCargoArray). `cargo` is an input only. */
 function putTotalCargo(worldID: IDNumber, cargo: TotalCargoArray): void {
   const cr: CargoArray = newResArray();
-  for (let carI = men; carI <= tri; carI++) cr[carI] = thgLmt(cargo[carI]);
+  for (let carI = men; carI <= tri; carI++) {
+    cr[carI] = thgLmt(cargo[carI]);
+    if (tally) tally.lost[carI] += cargo[carI] - cr[carI];
+  }
   putCargo(worldID, cr);
 }
 
@@ -650,6 +655,7 @@ function produceRawMaterial(
 
           // add new production
           tempCargo[thgI] += prod;
+          if (tally) tally.made[thgI] += prod;
         }
       }
     }
@@ -720,7 +726,10 @@ function updateWorld(world: IDNumber): void {
 
             // add new production
             if (isShip) r.ships[thgI] = lesserInt(MaxResources, r.ships[thgI] + prod);
-            else cargo[thgI] += prod;
+            else {
+              cargo[thgI] += prod;
+              if (tally) tally.made[thgI] += prod;
+            }
           }
         }
       }
@@ -1154,16 +1163,55 @@ function updateWorld(world: IDNumber): void {
   }
 }
 
+/** PORT: stock a forecast "with plenty" starts from, so that no shortage holds anything back. */
+export const ForecastPlenty = 5000;
+
+export interface WorldForecast {
+  ships: number[];
+  cargo: number[];
+  defns: number[];
+  pop: number;
+  revIndex: number;
+  /** cargo the forecast started from (the world's own, or raised to ForecastPlenty) */
+  start: number[];
+  /** cargo produced during the year, by ResourceTypes */
+  made: number[];
+  /** cargo used up during the year: start + made - end, less what was lost over the storage limit */
+  used: number[];
+  /** industry levels after the year */
+  indus: number[];
+}
+
+/**
+ * PORT: the industry levels a world is building towards (UpdateIndustry's OptimumLevel) with its
+ * present population, technology and self-sufficiency settings.
+ */
+function optimumIndustry(world: IDNumber, r: WorldRecord, cls: WorldClass): number[] {
+  let tip = totalProd(r.pop, r.tech);
+  if (r.special.has(AmbAddict)) tip = round(tip * AmbrosiaAdj);
+  if (tip > 999) tip = 999;
+  const indDist = getIndustrialDistribution(world);
+  const levels: number[] = r.indus.slice();
+  for (let indI = BioInd; indI <= TriInd; indI++) {
+    let optimumLevel = round((tip / 10000) * indDist[indI] * ClassIndAdj[cls][indI]);
+    if (indDist[indI] > 0 && optimumLevel === 0) optimumLevel = 1;
+    levels[indI] = lesserInt(999, greaterInt(0, optimumLevel));
+  }
+  return levels;
+}
+
 /**
  * PORT (not in the original): what a planet or starbase will hold after the coming yearly update
  * if nothing is moved in or out before then. The real UpdateWorld is run on a copy of the world's
  * record, and the record, the news lists and the random seed are put back afterwards, so the game
  * is left exactly as it was. Left out: revolts, terraforming, technology changes, hostile life and
  * the cargo a base complex exchanges with neighbouring raw-material worlds.
+ *
+ * `plenty`: start with at least ForecastPlenty of every raw material, to see what the world would
+ * use if nothing ran short. `settled`: start with industry already at the levels the world is
+ * building towards, to see where a change of self-sufficiency settings leads.
  */
-export function forecastWorld(
-  world: IDNumber,
-): { ships: number[]; cargo: number[]; defns: number[]; pop: number; revIndex: number } | null {
+export function forecastWorld(world: IDNumber, opts: { plenty?: boolean; settled?: boolean } = {}): WorldForecast | null {
   const u = G.universe;
   const list: WorldRecord[] | null = world.objTyp === Pln ? u.planet : world.objTyp === Base ? u.starbase : null;
   if (!list || forecasting) return null;
@@ -1173,13 +1221,29 @@ export function forecastWorld(
   const seed = G.randSeed;
   const newsLengths = G.news.map((n) => (n ? n.length : 0));
   forecasting = true;
+  tally = { made: newResArray(), lost: newResArray() };
   try {
-    list[world.index] = structuredClone(original);
+    const copy = structuredClone(original);
+    list[world.index] = copy;
+    if (opts.plenty) {
+      for (let carI = che; carI <= tri; carI++) copy.cargo[carI] = greaterInt(copy.cargo[carI], ForecastPlenty);
+      // (Only addicts need ambrosia; giving it to anyone else would start them on it.)
+      if (copy.special.has(AmbAddict)) copy.cargo[amb] = greaterInt(copy.cargo[amb], ForecastPlenty);
+    }
+    if (opts.settled && (world.objTyp === Pln || (copy as StarbaseRecord).sTyp === cmp)) {
+      copy.indus = optimumIndustry(world, copy, world.objTyp === Pln ? (copy as PlanetRecord).cls : ArtCls);
+    }
+    const start = copy.cargo.slice();
     updateWorld(world);
     const r = list[world.index];
+    const used: number[] = newResArray();
+    for (let carI = men; carI <= tri; carI++) used[carI] = greaterInt(0, start[carI] + tally.made[carI] - tally.lost[carI] - r.cargo[carI]);
     // (revIndex: after the rises that shortages, starvation and the like cause; the yearly drift
     // and the garrison's effect belong to UpdateRevolution, which is not run.)
-    return { ships: r.ships.slice(), cargo: r.cargo.slice(), defns: r.defns.slice(), pop: r.pop, revIndex: r.revIndex };
+    return {
+      ships: r.ships.slice(), cargo: r.cargo.slice(), defns: r.defns.slice(), pop: r.pop, revIndex: r.revIndex,
+      start, made: tally.made, used, indus: r.indus.slice(),
+    };
   } catch {
     return null;
   } finally {
@@ -1187,6 +1251,7 @@ export function forecastWorld(
     G.news.forEach((n, i) => { if (n && n.length > newsLengths[i]) n.length = newsLengths[i]; });
     G.randSeed = seed;
     forecasting = false;
+    tally = null;
   }
 }
 

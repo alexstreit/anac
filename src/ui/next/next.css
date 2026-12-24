@@ -329,3 +329,8 @@ body.nx-theme .dlg-window.danger .btn.primary { background: #ff7b7b; border-colo
 /* Unrest explanation */
 .cu-unrest { margin: 0.6rem 0 0; padding-left: 1.1rem; color: var(--dim); font-size: 0.9em; line-height: 1.45; }
 .cu-unrest li.bad { color: #ff9a9a; }
+
+/* page switch at the top of a view (Worlds: List / Stock / Runs) */
+.nx-pages { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 3px; margin-bottom: 0.6rem; }
+.nx-pages button { color: var(--dim); background: none; border: none; border-radius: 9px; min-height: 2.5rem; font-weight: 600; cursor: pointer; }
+.nx-pages button.on { background: var(--panel-2); color: var(--white); }
